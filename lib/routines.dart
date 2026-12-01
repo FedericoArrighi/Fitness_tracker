@@ -13,17 +13,24 @@ List<Map<String, dynamic>> routineExercises(List<Map<String, dynamic>> exs) {
       final m = (s as Map).cast<String, dynamic>();
       final reps = (m['reps'] as num?)?.toDouble() ?? 0;
       final kg = (m['kg'] as num?)?.toDouble() ?? 0;
-      if (reps <= 0 && kg <= 0) continue;
+      final assist = (m['assist'] as num?)?.toDouble() ?? 0;
+      final sec = (m['sec'] as num?)?.toDouble() ?? 0;
+      final km = (m['km'] as num?)?.toDouble() ?? 0;
+      if (reps <= 0 && kg <= 0 && sec <= 0 && km <= 0) continue;
       sets.add({
         'type': (m['type'] ?? 'normal').toString(),
         'kg': kg,
+        if (assist > 0) 'assist': assist,
         if (reps > 0) 'reps': reps,
+        if (sec > 0) 'sec': sec,
+        if (km > 0) 'km': km,
       });
     }
     if (sets.isNotEmpty) {
       final note = (ex['note'] ?? '').toString().trim();
       out.add({
         'name': name,
+        if (ex['kind'] != null) 'kind': ex['kind'],
         'sets': sets,
         if (ex['ss'] != null) 'ss': ex['ss'],
         if (note.isNotEmpty) 'note': note,
@@ -47,6 +54,16 @@ Workout routineToWorkout(UserItem r) => Workout(
           (e as Map).cast<String, dynamic>()
       ],
     );
+
+/// The folder a routine is kept in ('' = no folder).
+String routineFolder(UserItem r) => (r.data['folder'] ?? '').toString().trim();
+
+/// "Folder / Name", or just the name for a routine without a folder.
+String routineLabel(UserItem r) {
+  final f = routineFolder(r);
+  final n = (r.data['name'] ?? '').toString();
+  return f.isEmpty ? n : '$f / $n';
+}
 
 List<Map<String, dynamic>> routineExercisesOf(UserItem r) => [
       for (final e in ((r.data['exercises'] as List?) ?? const []))

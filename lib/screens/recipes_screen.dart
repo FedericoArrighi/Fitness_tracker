@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../db.dart';
 import '../nutrients.dart';
+import '../widgets.dart' show EmptyState;
 import 'recipe_edit_screen.dart';
 import 'recipe_view_screen.dart';
 
@@ -68,7 +69,10 @@ class _RecipesScreenState extends State<RecipesScreen> {
           ),
           Expanded(
             child: _recipes.isEmpty
-                ? const Center(child: Text('No recipes yet. Tap + to add one.'))
+                ? const EmptyState(
+                    icon: Icons.menu_book_outlined,
+                    title: 'No recipes yet',
+                    hint: 'Tap + to add your first recipe.')
                 : ListView.builder(
                     itemCount: _recipes.length,
                     itemBuilder: (context, i) {

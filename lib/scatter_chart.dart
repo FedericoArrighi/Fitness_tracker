@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'analysis.dart';
+import 'chart_tip.dart';
 
 /// One measurement on a time axis.
 class ScatterPoint {
@@ -191,7 +192,7 @@ class _ScatterPainter extends CustomPainter {
       return;
     }
     final grid = Paint()
-      ..color = cs.outlineVariant
+      ..color = cs.outlineVariant.withValues(alpha: 0.5)
       ..strokeWidth = 1;
     for (var i = 0; i <= 4; i++) {
       final y = _Geo.top + g.h * (1 - i / 4);
@@ -226,7 +227,9 @@ class _ScatterPainter extends CustomPainter {
             Paint()
               ..color = color.withValues(alpha: 0.6)
               ..style = PaintingStyle.stroke
-              ..strokeWidth = 1.5);
+              ..strokeWidth = 2
+              ..strokeCap = StrokeCap.round
+              ..strokeJoin = StrokeJoin.round);
       }
       if (series[s].trend && pts.length >= 3) {
         final xs = [for (final p in pts) p.t.millisecondsSinceEpoch / 86400000.0];
@@ -239,12 +242,15 @@ class _ScatterPainter extends CustomPainter {
               b,
               Paint()
                 ..color = color
-                ..strokeWidth = 2.5);
+                ..strokeWidth = 2.5
+                ..strokeCap = StrokeCap.round);
         }
       }
       for (var i = 0; i < pts.length; i++) {
         final p = Offset(g.xOf(pts[i].t), g.yOf(pts[i].y));
-        canvas.drawCircle(p, pts[i].star ? 6 : 3.5, Paint()..color = color.withValues(alpha: pts[i].star ? 1 : 0.7));
+        final r = pts[i].star ? 6.0 : 3.5;
+        canvas.drawCircle(p, r + 1.5, Paint()..color = cs.surface);
+        canvas.drawCircle(p, r, Paint()..color = color.withValues(alpha: pts[i].star ? 1 : 0.8));
         if (pts[i].star) {
           canvas.drawCircle(
               p,
@@ -279,7 +285,7 @@ class _ScatterPainter extends CustomPainter {
       var by = p.dy - bh - 8;
       if (by < 2) by = p.dy + 12;
       canvas.drawRRect(
-        RRect.fromRectAndRadius(Rect.fromLTWH(bx, by, bw, bh), const Radius.circular(8)),
+        RRect.fromRectAndRadius(Rect.fromLTWH(bx, by, bw, bh), const Radius.circular(10)),
         Paint()..color = cs.inverseSurface,
       );
       tp.paint(canvas, Offset(bx + 8, by + 6));
@@ -312,14 +318,23 @@ class OverlayChart extends StatelessWidget {
         SizedBox(
           height: height,
           width: double.infinity,
-          child: CustomPaint(painter: _OverlayPainter(series, xUnit, cs)),
+          child: ChartProbe(
+            builder: (context, pos) => CustomPaint(painter: _OverlayPainter(series, xUnit, cs, pos)),
+          ),
         ),
         Wrap(
           spacing: 16,
           children: [
             for (var i = 0; i < series.length; i++)
               Row(mainAxisSize: MainAxisSize.min, children: [
-                Container(width: 12, height: 4, color: _palette[i % _palette.length]),
+                Container(
+                  width: 14,
+                  height: 5,
+                  decoration: BoxDecoration(
+                    color: _palette[i % _palette.length],
+                    borderRadius: BorderRadius.circular(3),
+                  ),
+                ),
                 const SizedBox(width: 6),
                 Text(series[i].label, style: const TextStyle(fontSize: 12)),
               ]),
@@ -334,7 +349,8 @@ class _OverlayPainter extends CustomPainter {
   final List<OverlaySeries> series;
   final String xUnit;
   final ColorScheme cs;
-  _OverlayPainter(this.series, this.xUnit, this.cs);
+  final Offset? hover;
+  _OverlayPainter(this.series, this.xUnit, this.cs, [this.hover]);
 
   void _text(Canvas c, String s, double x, double y, {bool right = false}) {
     final tp = TextPainter(
@@ -357,7 +373,7 @@ class _OverlayPainter extends CustomPainter {
     double xOf(double v) => left + w * v / xm;
     double yOf(double v) => top + h * (1 - (v - lo) / (hi - lo));
     final grid = Paint()
-      ..color = cs.outlineVariant
+      ..color = cs.outlineVariant.withValues(alpha: 0.5)
       ..strokeWidth = 1;
     for (var i = 0; i <= 3; i++) {
       final y = top + h * (1 - i / 3);
@@ -381,10 +397,35 @@ class _OverlayPainter extends CustomPainter {
           Paint()
             ..color = _palette[s % _palette.length]
             ..style = PaintingStyle.stroke
-            ..strokeWidth = 2);
+            ..strokeWidth = 2.2
+            ..strokeCap = StrokeCap.round
+            ..strokeJoin = StrokeJoin.round);
     }
     _text(canvas, '0 $xUnit', left, top + h + 5);
     _text(canvas, '${xmax.round()} $xUnit', left + w, top + h + 5, right: true);
+
+    // the value of every line at the point under the mouse or finger
+    final hv = hover;
+    if (hv != null && hv.dx >= left - 2 && hv.dx <= left + w + 2) {
+      final xv = (hv.dx - left) / w * xm;
+      final lines = <String>['${xv.toStringAsFixed(1)} $xUnit'];
+      for (var s = 0; s < series.length; s++) {
+        final pts = series[s].pts;
+        if (pts.isEmpty) continue;
+        var best = pts.first;
+        for (final p in pts) {
+          if ((p[0] - xv).abs() < (best[0] - xv).abs()) best = p;
+        }
+        lines.add('${series[s].label}: ${best[1].round()}');
+      }
+      canvas.drawLine(
+          Offset(hv.dx, top),
+          Offset(hv.dx, top + h),
+          Paint()
+            ..color = cs.outline
+            ..strokeWidth = 1);
+      paintChartTip(canvas, size, cs, hv.dx, top + 4, lines.join('\n'));
+    }
   }
 
   @override

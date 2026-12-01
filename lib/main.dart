@@ -1,8 +1,12 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'app_nav.dart';
 import 'app_theme.dart';
 import 'db.dart';
 import 'backup_service.dart';
+import 'desktop_integration.dart';
+import 'screens/glance_screen.dart';
 import 'screens/me_home.dart';
 import 'screens/nutrition_home.dart';
 import 'screens/training_home.dart';
@@ -12,8 +16,11 @@ import 'sync_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Windows, finished program: a second start only shows the window of the first
+  if (!await DesktopIntegration.claimSingleInstance()) exit(0);
   await AppDb.init();
   AppTheme.load();
+  await DesktopIntegration.init(); // Windows: tray icon, close button hides the window
   runApp(const MacroApp());
 }
 
@@ -29,8 +36,79 @@ class MacroApp extends StatelessWidget {
         theme: AppTheme.light(),
         darkTheme: AppTheme.dark(),
         themeMode: AppTheme.mode.value,
+        navigatorKey: AppNav.navigatorKey,
+        builder: (context, child) => _AppFrame(child: child ?? const SizedBox.shrink()),
         home: const HomeShell(),
       ),
+    );
+  }
+}
+
+/// On a very wide window the app keeps a comfortable column in the middle
+/// instead of stretching every line across the whole screen. The widgets
+/// around the app stay the same, so nothing is lost when the window is resized.
+class _WideLimit extends StatelessWidget {
+  final Widget child;
+  const _WideLimit({required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, c) => ColoredBox(
+        color: Theme.of(context).scaffoldBackgroundColor,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: c.maxWidth > 1240 ? 1200 : double.infinity),
+            child: child,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The frame around every screen of the app. On a wide window it adds the
+/// menu at the left edge of the window (so it stays visible on every screen)
+/// and keeps the screens in a comfortable column in the space that is left.
+class _AppFrame extends StatelessWidget {
+  final Widget child;
+  const _AppFrame({required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, c) {
+        if (c.maxWidth < AppNav.sideMenuWidth) return _WideLimit(child: child);
+        return Row(
+          children: [
+            Material(
+              color: Theme.of(context).colorScheme.surface,
+              child: ValueListenableBuilder<int>(
+                valueListenable: AppNav.index,
+                builder: (context, i, _) => NavigationRail(
+                  selectedIndex: i,
+                  onDestinationSelected: (n) {
+                    // close what is open on top of the home screen, then switch
+                    AppNav.navigatorKey.currentState?.popUntil((r) => r.isFirst);
+                    AppNav.select?.call(n);
+                  },
+                  labelType: NavigationRailLabelType.all,
+                  destinations: const [
+                    NavigationRailDestination(icon: Icon(Icons.today), label: Text('Today')),
+                    NavigationRailDestination(
+                        icon: Icon(Icons.fitness_center), label: Text('Training')),
+                    NavigationRailDestination(
+                        icon: Icon(Icons.restaurant), label: Text('Nutrition')),
+                    NavigationRailDestination(icon: Icon(Icons.person), label: Text('Me')),
+                  ],
+                ),
+              ),
+            ),
+            const VerticalDivider(width: 1),
+            Expanded(child: _WideLimit(child: child)),
+          ],
+        );
+      },
     );
   }
 }
@@ -53,13 +131,19 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   // is instant. A tab that was left in the background is rebuilt (and reloads
   // its data) when you come back to it after data changed elsewhere.
   final Set<int> _built = {0};
-  final List<int> _keys = [0, 0, 0];
-  final List<int> _stamps = [AppDb.stamp, AppDb.stamp, AppDb.stamp];
+  final List<int> _keys = [0, 0, 0, 0];
+  final List<int> _stamps = [AppDb.stamp, AppDb.stamp, AppDb.stamp, AppDb.stamp];
+
+  /// Keeps the tabs (and what is open in them) alive when the window is
+  /// resized between the bottom bar and the side menu.
+  final GlobalKey _stackKey = GlobalKey();
+
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    AppNav.select = _select;
     SyncService.dataChanged.addListener(_onSyncedData);
     _timer = Timer.periodic(const Duration(minutes: 10), (_) => _autoSync(reload: false));
     _autoSync(); // once at start
@@ -70,6 +154,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   @override
   void dispose() {
     _timer?.cancel();
+    AppNav.select = null;
     SyncService.dataChanged.removeListener(_onSyncedData);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -117,38 +202,48 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       _built.add(i);
       _index = i;
     });
+    AppNav.index.value = i;
   }
 
+  /// The parts of the app: a bar at the bottom, or a menu at the left on a wide window.
   @override
   Widget build(BuildContext context) {
     final pages = <Widget>[
+      GlanceScreen(onOpenPart: _select),
       const TrainingHome(),
       const NutritionHome(),
       const MeHome(),
     ];
-    return Scaffold(
-      body: IndexedStack(
-        index: _index,
-        children: [
-          for (var i = 0; i < pages.length; i++)
-            ExcludeFocus(
-              excluding: i != _index,
-              child: TickerMode(
-                enabled: i == _index,
-                child: _built.contains(i)
-                    ? KeyedSubtree(
-                        key: ValueKey('tab$i-${_keys[i]}-$_version'),
-                        child: pages[i],
-                      )
-                    : const SizedBox.shrink(),
-              ),
+    final stack = IndexedStack(
+      key: _stackKey,
+      index: _index,
+      children: [
+        for (var i = 0; i < pages.length; i++)
+          ExcludeFocus(
+            excluding: i != _index,
+            child: TickerMode(
+              enabled: i == _index,
+              child: _built.contains(i)
+                  ? KeyedSubtree(
+                      key: ValueKey('tab$i-${_keys[i]}-$_version'),
+                      child: pages[i],
+                    )
+                  : const SizedBox.shrink(),
             ),
-        ],
-      ),
+          ),
+      ],
+    );
+    // On a wide window the menu is at the left edge (see _AppFrame), not at the bottom.
+    if (MediaQuery.of(context).size.width >= AppNav.sideMenuWidth) {
+      return Scaffold(body: stack);
+    }
+    return Scaffold(
+      body: stack,
       bottomNavigationBar: NavigationBar(
         selectedIndex: _index,
         onDestinationSelected: _select,
         destinations: const [
+          NavigationDestination(icon: Icon(Icons.today), label: 'Today'),
           NavigationDestination(icon: Icon(Icons.fitness_center), label: 'Training'),
           NavigationDestination(icon: Icon(Icons.restaurant), label: 'Nutrition'),
           NavigationDestination(icon: Icon(Icons.person), label: 'Me'),

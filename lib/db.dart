@@ -644,6 +644,22 @@ class AppDb {
     return id;
   }
 
+  /// The amounts (grams) you logged most recently for one food, newest first,
+  /// without repeats.
+  List<double> recentAmounts(String foodId, [int limit = 4]) {
+    final rs = _db.select(
+        'SELECT grams FROM log_entries WHERE food_id = ? AND deleted = 0 '
+        'ORDER BY updated_at DESC LIMIT 40',
+        [foodId]);
+    final out = <double>[];
+    for (final r in rs) {
+      final g = (r['grams'] as num).toDouble();
+      if (g > 0 && !out.contains(g)) out.add(g);
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+
   void deleteEntry(String id) {
     _db.execute(
         'UPDATE log_entries SET deleted = 1, updated_at = ? WHERE id = ?',
@@ -713,6 +729,26 @@ class AppDb {
         'kind = excluded.kind, data = excluded.data, '
         'updated_at = excluded.updated_at, deleted = 0',
         [id, kind, jsonEncode(data), nowMs()]);
+  }
+
+  /// One saved item by its id, or null.
+  UserItem? loadItem(String id) {
+    final rs = _db.select(
+        'SELECT id, kind, data, updated_at FROM user_items '
+        'WHERE id = ? AND deleted = 0',
+        [id]);
+    if (rs.isEmpty) return null;
+    final r = rs.first;
+    try {
+      return UserItem(
+        r['id'] as String,
+        r['kind'] as String,
+        (jsonDecode(r['data'] as String) as Map).cast<String, dynamic>(),
+        r['updated_at'] as int,
+      );
+    } catch (_) {
+      return null;
+    }
   }
 
   void deleteItem(String id) {

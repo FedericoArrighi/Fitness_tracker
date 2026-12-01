@@ -1,10 +1,12 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../db.dart';
+import '../chart_tip.dart';
 import '../exercise_setup.dart';
 import '../fitness.dart';
 import '../nutrients.dart';
 import '../routines.dart';
+import '../workout_summary.dart';
 import '../widgets.dart';
 import 'gym_workout_screen.dart';
 import '../workout_format.dart';
@@ -32,6 +34,13 @@ String _sourceLabel(String s) => switch (s) {
 
 /// All the details of one workout; the numbers shown depend on the kind of
 /// activity (running, cycling, swimming, gym, ...).
+/// Seconds as "1:30" (or "1:02:03" from an hour on).
+String _secText(int s) {
+  final h = s ~/ 3600, m = (s % 3600) ~/ 60, sec = s % 60;
+  final ss = sec.toString().padLeft(2, '0');
+  return h > 0 ? '$h:${m.toString().padLeft(2, '0')}:$ss' : '$m:$ss';
+}
+
 class WorkoutDetailScreen extends StatefulWidget {
   final String workoutId;
   const WorkoutDetailScreen({super.key, required this.workoutId});
@@ -298,12 +307,25 @@ class _WorkoutDetailScreenState extends State<WorkoutDetailScreen> {
             if (hasDist && speeds.length >= 2 && (foot || swim || bike)) ...[
               SizedBox(
                 height: 90,
-                child: CustomPaint(
-                  painter: _LapPainter(speeds, Theme.of(context).colorScheme),
-                  size: Size.infinite,
+                child: ChartProbe(
+                  builder: (context, pos) => CustomPaint(
+                    painter: _LapPainter(
+                      speeds,
+                      Theme.of(context).colorScheme,
+                      [
+                        for (final l in laps)
+                          if (speed(l) != null)
+                            'Lap ${l['i']}:  ${paceText(l)}${foot ? ' /km' : (swim ? ' /100 m' : ' km/h')}\n'
+                                'Time ${_hms(secOf(l))}'
+                                '${l['hr'] == null ? '' : '\nHeart rate ${(l['hr'] as num).round()}'}'
+                      ],
+                      pos,
+                    ),
+                    size: Size.infinite,
+                  ),
                 ),
               ),
-              const Text('Bar height = speed of each lap (higher is faster).',
+              const Text('Bar height = speed of each lap (higher is faster). Hover or tap a bar for details.',
                   style: TextStyle(fontSize: 11)),
               const SizedBox(height: 4),
             ],
@@ -430,6 +452,21 @@ class _WorkoutDetailScreenState extends State<WorkoutDetailScreen> {
       appBar: AppBar(
         title: Text(workoutTitle(w)),
         actions: [
+          if (cat == Cat.strength && w.exercises.isNotEmpty)
+            IconButton(
+              icon: const Icon(Icons.insights),
+              tooltip: 'Summary',
+              onPressed: () => showWorkoutSummary(context, w),
+            ),
+          if (cat == Cat.strength && w.exercises.isNotEmpty)
+            IconButton(
+              icon: const Icon(Icons.replay),
+              tooltip: 'Repeat this workout',
+              onPressed: () async {
+                final saved = await repeatGymWorkout(context, w);
+                if (saved && mounted) _load();
+              },
+            ),
           if (cat == Cat.strength)
             IconButton(
               icon: const Icon(Icons.playlist_add),
@@ -525,9 +562,11 @@ class _WorkoutDetailScreenState extends State<WorkoutDetailScreen> {
             const SizedBox(height: 8),
             SizedBox(
               height: 180,
-              child: CustomPaint(
-                painter: _HrPainter(w.hr, Theme.of(context).colorScheme),
-                size: Size.infinite,
+              child: ChartProbe(
+                builder: (context, pos) => CustomPaint(
+                  painter: _HrPainter(w.hr, Theme.of(context).colorScheme, pos),
+                  size: Size.infinite,
+                ),
               ),
             ),
             if (w.metrics['avg_hr'] != null)
@@ -643,7 +682,7 @@ class _WorkoutDetailScreenState extends State<WorkoutDetailScreen> {
                               style: const TextStyle(fontSize: 12)),
                         ],
                       ),
-                      LinearProgressIndicator(value: z[i] / total),
+                      SoftBar(value: z[i] / total, height: 8),
                     ],
                   ),
                 ),
@@ -658,7 +697,8 @@ class _WorkoutDetailScreenState extends State<WorkoutDetailScreen> {
   List<Widget> _workoutNoteCard(Workout w) {
     const labels = {
       'Place: ': 'Gym',
-      'Feel: ': 'Felt',
+      'Feel: ': 'Felt (1-5)',
+      'Effort: ': 'Effort (1-10)',
       'Feedback: ': 'Feedback',
       'Note: ': 'Note',
     };
@@ -672,7 +712,7 @@ class _WorkoutDetailScreenState extends State<WorkoutDetailScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 SizedBox(
-                    width: 80,
+                    width: 110,
                     child: Text(e.value, style: const TextStyle(fontWeight: FontWeight.w600))),
                 Expanded(child: Text(l.substring(e.key.length))),
               ],
@@ -703,17 +743,24 @@ class _WorkoutDetailScreenState extends State<WorkoutDetailScreen> {
       final reps = (s['reps'] as num?)?.toDouble();
       final km = (s['km'] as num?)?.toDouble();
       final sec = (s['sec'] as num?)?.toDouble();
+      final assist = (s['assist'] as num?)?.toDouble();
+      final weightText =
+          (kg != null && kg > 0) ? '${rawNum((kg * 10).round() / 10)} kg' : null;
       String text;
-      if (kg != null && kg > 0 && reps != null) {
-        text = '${rawNum((kg * 10).round() / 10)} kg × ${reps.round()}';
+      if (weightText != null && reps != null && reps > 0) {
+        text = '$weightText × ${reps.round()}';
+      } else if (assist != null && assist > 0 && reps != null && reps > 0) {
+        text = '−${rawNum((assist * 10).round() / 10)} kg × ${reps.round()}';
       } else if (reps != null && reps > 0) {
         text = '${reps.round()} reps';
-      } else if (km != null && km > 0) {
-        text = '${fmt(km)} km';
-      } else if (sec != null && sec > 0) {
-        text = '${sec.round()} s';
       } else {
-        text = 'set';
+        // time, distance and weight in one line, for example "2.5 km · 12:30"
+        final parts = [
+          if (weightText != null) weightText,
+          if (km != null && km > 0) '${fmt(km)} km',
+          if (sec != null && sec > 0) _secText(sec.round()),
+        ];
+        text = parts.isEmpty ? 'set' : parts.join(' · ');
       }
       final rpe = (s['rpe'] as num?)?.toDouble();
       if (rpe != null && rpe > 0) text += '   RPE ${rawNum((rpe * 10).round() / 10)}';
@@ -780,7 +827,8 @@ class _WorkoutDetailScreenState extends State<WorkoutDetailScreen> {
 class _HrPainter extends CustomPainter {
   final List<List<double>> pts; // [minute, bpm]
   final ColorScheme cs;
-  _HrPainter(this.pts, this.cs);
+  final Offset? hover;
+  _HrPainter(this.pts, this.cs, [this.hover]);
 
   void _text(Canvas c, String s, double x, double y, {String align = 'left'}) {
     final tp = TextPainter(
@@ -808,7 +856,7 @@ class _HrPainter extends CustomPainter {
     double yOf(double v) => top + h * (1 - (v - lo) / (hi - lo));
 
     final grid = Paint()
-      ..color = cs.outlineVariant
+      ..color = cs.outlineVariant.withValues(alpha: 0.5)
       ..strokeWidth = 1;
     for (var i = 0; i <= 3; i++) {
       final y = top + h * (1 - i / 3);
@@ -824,14 +872,50 @@ class _HrPainter extends CustomPainter {
         path.lineTo(p.dx, p.dy);
       }
     }
+    // a soft area under the heart rate line
+    final area = Path.from(path)
+      ..lineTo(xOf(pts.last[0]), top + h)
+      ..lineTo(xOf(pts.first[0]), top + h)
+      ..close();
+    canvas.drawPath(
+        area,
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [cs.error.withValues(alpha: 0.2), cs.error.withValues(alpha: 0.0)],
+          ).createShader(Rect.fromLTWH(left, top, w, h)));
     canvas.drawPath(
         path,
         Paint()
           ..color = cs.error
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 2);
+          ..strokeWidth = 2
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round);
     _text(canvas, '0 min', left, top + h + 5);
     _text(canvas, '${x1.round()} min', left + w, top + h + 5, align: 'right');
+
+    // the heart rate at the point under the mouse or finger
+    final hv = hover;
+    if (hv != null && hv.dx >= left - 2 && hv.dx <= left + w + 2) {
+      final minute = (hv.dx - left) / w * xmax;
+      var best = 0;
+      for (var i = 1; i < pts.length; i++) {
+        if ((pts[i][0] - minute).abs() < (pts[best][0] - minute).abs()) best = i;
+      }
+      final x = xOf(pts[best][0]);
+      canvas.drawLine(
+          Offset(x, top),
+          Offset(x, top + h),
+          Paint()
+            ..color = cs.outline
+            ..strokeWidth = 1);
+      canvas.drawCircle(Offset(x, yOf(pts[best][1])), 4, Paint()..color = cs.error);
+      final secs = (pts[best][0] * 60).round();
+      paintChartTip(canvas, size, cs, x, top + 4,
+          '${secs ~/ 60}:${(secs % 60).toString().padLeft(2, '0')} min\n${pts[best][1].round()} bpm');
+    }
   }
 
   @override
@@ -842,7 +926,9 @@ class _HrPainter extends CustomPainter {
 class _LapPainter extends CustomPainter {
   final List<double> speeds; // m/s
   final ColorScheme cs;
-  _LapPainter(this.speeds, this.cs);
+  final List<String> tips; // one text per lap
+  final Offset? hover;
+  _LapPainter(this.speeds, this.cs, this.tips, this.hover);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -859,11 +945,19 @@ class _LapPainter extends CustomPainter {
       final f = span <= 0 ? 1.0 : (speeds[i] - base) / span;
       final h = math.max(3.0, size.height * f);
       final x = slot * i + (slot - bw) / 2;
-      canvas.drawRect(
-          Rect.fromLTWH(x, size.height - h, bw, h), speeds[i] == hi ? fastest : paint);
+      final r = math.min(5.0, bw / 2);
+      canvas.drawRRect(
+          RRect.fromRectAndCorners(Rect.fromLTWH(x, size.height - h, bw, h),
+              topLeft: Radius.circular(r), topRight: Radius.circular(r)),
+          speeds[i] == hi ? fastest : paint);
+    }
+    final hv = hover;
+    if (hv != null && tips.length == speeds.length) {
+      final i = (hv.dx / slot).floor().clamp(0, speeds.length - 1).toInt();
+      paintChartTip(canvas, size, cs, slot * (i + 0.5), 2, tips[i]);
     }
   }
 
   @override
-  bool shouldRepaint(covariant _LapPainter old) => old.speeds != speeds;
+  bool shouldRepaint(covariant _LapPainter old) => true;
 }

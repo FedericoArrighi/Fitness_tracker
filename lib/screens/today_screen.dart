@@ -38,7 +38,8 @@ class _TodayScreenState extends State<TodayScreen> {
   static final List<_Action> _redoStack = [];
 
   final FocusNode _focus = FocusNode();
-  String? _selected; // the meal selected with a click, if any
+  String? _selected;
+  final Set<String> _collapsed = {}; // meals shown as one line // the meal selected with a click, if any
 
   DateTime _date = DateTime.now();
   List<LogEntry> _entries = [];
@@ -172,33 +173,127 @@ class _TodayScreenState extends State<TodayScreen> {
 
   Future<void> _add(String meal, {bool favorites = false}) async {
     setState(() => _selected = meal);
-    final food = await Navigator.push<Food>(
+    await Navigator.push<void>(
       context,
       MaterialPageRoute(
           builder: (_) => FoodsScreen(
               pickMode: true,
               includeRecipes: true,
               initialFavorites: favorites,
-              meal: meal)),
+              meal: meal,
+              onPick: (food) => _addFood(meal, food))),
     );
-    if (food == null || !mounted) return;
+    if (mounted) _focus.requestFocus();
+  }
+
+  /// Asks for the amount and logs the food. The list of foods stays open, so
+  /// you can add the next one at once.
+  Future<void> _addFood(String meal, Food food) async {
     double? grams;
     final recipe = food.isRecipe ? AppDb.instance.loadRecipe(food.id) : null;
     if (recipe != null) {
       // servings or grams of the finished dish
       grams = (await askRecipeAmount(context, recipe))?.grams;
     } else {
-      grams = await askGrams(context, food.name);
+      // starts with the amount you logged last time for this food
+      final recent = AppDb.instance.recentAmounts(food.id);
+      grams = await askGrams(context, food.name,
+          initial: recent.isEmpty ? '100' : rawNum(recent.first), recent: recent);
     }
-    if (grams == null) return;
+    if (grams == null || !mounted) return;
     final id = AppDb.instance.addEntry(dayKey(_date), meal, food.id, grams);
-    _record('Added ${food.name}', added: [id]);
-    if (mounted) _focus.requestFocus();
+    _record('Added ${food.name} to $meal', added: [id], notify: true);
+  }
+
+  /// A small coloured label such as "P 61 g" (protein, carbs and fat have
+  /// the colours of the app icon).
+  Widget _macroChip(String letter, double grams, Color color) {
+    return Container(
+      margin: const EdgeInsets.only(right: 6, top: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.2),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Text('$letter ${fmt(grams)} g',
+          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+    );
   }
 
   void _removeEntry(LogEntry e) {
     AppDb.instance.deleteEntry(e.id);
     _record('Removed ${e.foodName}', removed: [e.id], notify: true);
+  }
+
+  /// Replaces an entry by a new one with another amount and/or meal. Undo
+  /// brings the old entry back.
+  void _replaceEntry(LogEntry e, String meal, double grams, String label) {
+    final id = AppDb.instance.addEntry(dayKey(_date), meal, e.foodId, grams);
+    AppDb.instance.deleteEntry(e.id);
+    _record(label, added: [id], removed: [e.id], notify: true);
+  }
+
+  /// Dragging a food onto another meal.
+  void _moveEntry(LogEntry e, String meal) {
+    if (e.meal == meal) return;
+    _replaceEntry(e, meal, e.grams, 'Moved ${e.foodName} to $meal');
+  }
+
+  /// Tap on a food: change the amount or the meal.
+  Future<void> _editEntry(LogEntry e) async {
+    final ctl = TextEditingController(text: rawNum(e.grams));
+    var meal = e.meal;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setS) => AlertDialog(
+          title: Text(e.foodName),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: ctl,
+                autofocus: true,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(labelText: 'Amount', suffixText: 'g'),
+                onSubmitted: (_) => Navigator.pop(context, true),
+              ),
+              const SizedBox(height: 14),
+              const Text('Meal', style: TextStyle(fontSize: 12)),
+              const SizedBox(height: 4),
+              Wrap(
+                spacing: 6,
+                children: [
+                  for (final m in meals)
+                    ChoiceChip(
+                      label: Text(m),
+                      selected: meal == m,
+                      onSelected: (_) => setS(() => meal = m),
+                    ),
+                ],
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+            TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Save')),
+          ],
+        ),
+      ),
+    );
+    final text = ctl.text.trim();
+    Future.delayed(const Duration(seconds: 1), ctl.dispose);
+    if (ok != true || !mounted) return;
+    final grams = double.tryParse(text.replaceAll(',', '.'));
+    if (grams == null || grams <= 0) {
+      _snack('Please enter an amount above 0.');
+      return;
+    }
+    if (grams == e.grams && meal == e.meal) return;
+    _replaceEntry(e, meal, grams,
+        meal == e.meal ? 'Changed ${e.foodName} to ${rawNum(grams)} g' : 'Changed ${e.foodName}');
   }
 
   // ---------- copy / cut / paste ----------
@@ -555,6 +650,16 @@ class _TodayScreenState extends State<TodayScreen> {
     final t = _targets[n.key];
     final star = incomplete.contains(n.key) ? '*' : '';
     final target = t != null ? ' / ${fmt(t)}' : '';
+    // macros: blue while under the target, green around it, orange when over
+    var color = Theme.of(context).colorScheme.primary;
+    if (t != null && t > 0 && n.group == 'Macros') {
+      final ratio = v / t;
+      if (ratio >= 1.1 && n.key != 'protein') {
+        color = Colors.deepOrange;
+      } else if (ratio >= 0.9) {
+        color = Colors.green;
+      }
+    }
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Column(
@@ -568,7 +673,17 @@ class _TodayScreenState extends State<TodayScreen> {
             ],
           ),
           if (t != null && t > 0)
-            LinearProgressIndicator(value: (v / t).clamp(0.0, 1.0).toDouble()),
+            Padding(
+              padding: const EdgeInsets.only(top: 3),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(6),
+                child: LinearProgressIndicator(
+                  value: (v / t).clamp(0.0, 1.0).toDouble(),
+                  minHeight: 9,
+                  color: color,
+                ),
+              ),
+            ),
         ],
       ),
     );
@@ -579,18 +694,51 @@ class _TodayScreenState extends State<TodayScreen> {
     final kcal = es.fold<double>(
         0, (s, e) => s + (e.values['calories'] ?? 0) * e.grams / 100);
     final selected = _selected == meal;
-    return Card(
-      color: selected ? Theme.of(context).colorScheme.secondaryContainer : null,
+    final collapsed = _collapsed.contains(meal) && es.isNotEmpty;
+    double sum(String k) =>
+        es.fold<double>(0, (s, e) => s + (e.values[k] ?? 0) * e.grams / 100);
+    return DragTarget<LogEntry>(
+      onWillAcceptWithDetails: (d) => d.data.meal != meal,
+      onAcceptWithDetails: (d) => _moveEntry(d.data, meal),
+      builder: (context, candidates, rejected) => Card(
+      color: candidates.isNotEmpty
+          ? Theme.of(context).colorScheme.primaryContainer
+          : (selected ? Theme.of(context).colorScheme.secondaryContainer : null),
       child: Column(
         children: [
           ListTile(
             selected: selected,
             onTap: () => _select(meal),
             title: Text(meal, style: Theme.of(context).textTheme.titleMedium),
-            subtitle: Text('${fmt(kcal)} kcal'),
+            subtitle: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('${fmt(kcal)} kcal'),
+                if (es.isNotEmpty)
+                  Wrap(
+                    children: [
+                      _macroChip('P', sum('protein'), Colors.lightBlue),
+                      _macroChip('C', sum('carbs'), Colors.amber),
+                      _macroChip('F', sum('fat'), Colors.pinkAccent),
+                    ],
+                  ),
+              ],
+            ),
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
+                if (es.isNotEmpty)
+                  IconButton(
+                    icon: Icon(collapsed ? Icons.expand_more : Icons.expand_less),
+                    tooltip: collapsed ? 'Show the foods' : 'Hide the foods',
+                    onPressed: () => setState(() {
+                      if (collapsed) {
+                        _collapsed.remove(meal);
+                      } else {
+                        _collapsed.add(meal);
+                      }
+                    }),
+                  ),
                 PopupMenuButton<String>(
                   tooltip: 'Copy, cut or paste',
                   onSelected: (v) {
@@ -635,25 +783,62 @@ class _TodayScreenState extends State<TodayScreen> {
               ],
             ),
           ),
-          for (final e in es)
-            ListTile(
-              dense: true,
-              title: Text(e.foodName),
-              subtitle: Text('${fmt(e.grams)} g'),
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text('${fmt((e.values['calories'] ?? 0) * e.grams / 100)} kcal'),
-                  IconButton(
-                    icon: const Icon(Icons.delete_outline),
-                    tooltip: 'Remove',
-                    onPressed: () => _removeEntry(e),
-                  ),
-                ],
+          if (es.isEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text('Nothing logged yet. Tap + to add food.',
+                    style: TextStyle(color: Theme.of(context).hintColor)),
               ),
             ),
+          if (!collapsed)
+            for (final e in es) _entryRow(e),
         ],
       ),
+    ),
+    );
+  }
+
+  /// One food of a meal. Tap to change the amount or meal; press and hold,
+  /// then drag it onto another meal to move it.
+  Widget _entryRow(LogEntry e) {
+    final tile = ListTile(
+      onTap: () => _editEntry(e),
+      title: Text(e.foodName),
+      subtitle: Text(
+          '${fmt(e.grams)} g   |   P ${fmt((e.values['protein'] ?? 0) * e.grams / 100)}'
+          '   C ${fmt((e.values['carbs'] ?? 0) * e.grams / 100)}'
+          '   F ${fmt((e.values['fat'] ?? 0) * e.grams / 100)}'),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text('${fmt((e.values['calories'] ?? 0) * e.grams / 100)} kcal'),
+          IconButton(
+            icon: const Icon(Icons.delete_outline),
+            tooltip: 'Remove',
+            onPressed: () => _removeEntry(e),
+          ),
+        ],
+      ),
+    );
+    return LongPressDraggable<LogEntry>(
+      data: e,
+      feedback: Material(
+        elevation: 6,
+        borderRadius: BorderRadius.circular(14),
+        color: Theme.of(context).colorScheme.surfaceContainerHigh,
+        child: SizedBox(
+          width: 300,
+          child: ListTile(
+            leading: const Icon(Icons.drag_indicator),
+            title: Text(e.foodName),
+            subtitle: Text('${fmt(e.grams)} g'),
+          ),
+        ),
+      ),
+      childWhenDragging: Opacity(opacity: 0.35, child: tile),
+      child: tile,
     );
   }
 

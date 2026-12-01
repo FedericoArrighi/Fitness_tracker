@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../db.dart';
 import '../nutrients.dart';
+import '../widgets.dart' show SoftBar;
 import '../workout_format.dart';
 import '../workout_types.dart';
 import 'workout_detail_screen.dart';
@@ -313,7 +314,7 @@ class _DayDetailScreenState extends State<DayDetailScreen> {
               ],
             ),
             if (t != null && t > 0)
-              LinearProgressIndicator(value: (v / t).clamp(0.0, 1.0)),
+              SoftBar(value: v / t, height: 8),
           ],
         ),
       );

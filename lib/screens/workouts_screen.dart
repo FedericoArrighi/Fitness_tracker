@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../db.dart';
 import '../nutrients.dart';
 import '../workout_format.dart';
+import '../widgets.dart' show EmptyState;
 import '../workout_types.dart';
 import 'add_workout_dialog.dart';
 import 'workout_detail_screen.dart';
@@ -111,7 +112,10 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
           ),
           Expanded(
             child: list.isEmpty
-                ? const Center(child: Text('No workouts.'))
+                ? const EmptyState(
+                    icon: Icons.fitness_center,
+                    title: 'No workouts',
+                    hint: 'Nothing matches here yet.')
                 : ListView.builder(
                     itemCount: shown.length + (list.length > shown.length ? 1 : 0),
                     itemBuilder: (context, i) {

@@ -4,115 +4,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../analysis.dart';
 import '../db.dart';
+import '../exercise_library.dart';
 import '../exercise_setup.dart';
 import '../gym_data.dart';
+import '../muscles.dart';
 import '../nutrients.dart';
 import '../routines.dart';
 import '../workout_types.dart';
 import 'exercise_picker.dart';
 import 'lift_tools_screen.dart';
+import '../workout_summary.dart';
 
-class _GSet {
-  String type; // normal | warmup | dropset | failure
-  final TextEditingController kg;
-  final TextEditingController reps;
-  final TextEditingController rpe; // effort 1-10, optional
-  bool done;
-  _GSet(
-      {this.type = 'normal',
-      String kg = '',
-      String reps = '',
-      String rpe = '',
-      this.done = false})
-      : kg = TextEditingController(text: kg),
-        reps = TextEditingController(text: reps),
-        rpe = TextEditingController(text: rpe);
-  void dispose() {
-    kg.dispose();
-    reps.dispose();
-    rpe.dispose();
-  }
-}
-
-class _GEx {
-  String name;
-  final List<_GSet> sets;
-  String? ss; // exercises with the same value are a superset
-  String note = '';
-  String machine = ''; // brand and model of the machine
-  List<List<String>> cfg = []; // [setting, value] pairs: seat height, pin, ...
-  final Key key = UniqueKey(); // lets the list keep track of it while reordering
-  _GEx(this.name, this.sets);
-}
-
-String _mmss(int s) => '${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}';
-
-String _hhmmss(int s) {
-  final h = s ~/ 3600, m = (s % 3600) ~/ 60, sec = s % 60;
-  final mm = m.toString().padLeft(2, '0'), ss = sec.toString().padLeft(2, '0');
-  return h > 0 ? '$h:$mm:$ss' : '$m:$ss';
-}
-
-/// Asks how to start (resume, empty, repeat a previous workout) and opens
-/// the logger. Returns true if a workout was saved.
-Future<bool> startGymWorkout(BuildContext context) async {
-  final db = AppDb.instance;
-  final draft = db.getSetting('gym_draft') ?? '';
-  final recent = <Workout>[];
-  final seen = <String>{};
-  for (final w in db.loadAllWorkouts()) {
-    if (categoryOf(w.type) != Cat.strength || w.title.isEmpty) continue;
-    if (seen.add(w.title.toLowerCase())) recent.add(w);
-    if (recent.length >= 8) break;
-  }
-  final routines = db.loadItems('gym_template');
-  final choice = await showDialog<String>(
-    context: context,
-    builder: (context) => SimpleDialog(
-      title: const Text('Start a gym workout'),
-      children: [
-        if (draft.isNotEmpty)
-          SimpleDialogOption(
-            onPressed: () => Navigator.pop(context, 'resume'),
-            child: const Text('Resume the workout in progress'),
-          ),
-        SimpleDialogOption(
-          onPressed: () => Navigator.pop(context, 'empty'),
-          child: const Text('Empty workout'),
-        ),
-        for (final r in routines)
-          SimpleDialogOption(
-            onPressed: () => Navigator.pop(context, 'routine:${r.id}'),
-            child: Text('Routine: ${r.data['name']}'),
-          ),
-        for (final w in recent)
-          SimpleDialogOption(
-            onPressed: () => Navigator.pop(context, 'tpl:${w.id}'),
-            child: Text('Repeat: ${w.title}  (${w.day})'),
-          ),
-      ],
-    ),
-  );
-  if (choice == null || !context.mounted) return false;
-  Workout? tpl;
-  String? routineId;
-  if (choice.startsWith('tpl:')) tpl = db.loadWorkout(choice.substring(4));
-  if (choice.startsWith('routine:')) {
-    final id = choice.substring(8);
-    final found = routines.where((x) => x.id == id).toList();
-    if (found.isNotEmpty) {
-      tpl = routineToWorkout(found.first);
-      routineId = id;
-    }
-  }
-  final saved = await Navigator.push<bool>(
-    context,
-    MaterialPageRoute(
-        builder: (_) => GymWorkoutScreen(
-            template: tpl, resume: choice == 'resume', routineId: routineId)),
-  );
-  return saved == true;
-}
+part 'gym_workout_models.dart';
+part 'gym_workout_start.dart';
+part 'gym_workout_finish.dart';
 
 /// Logs a gym workout like Hevy: exercises with sets of weight and
 /// repetitions, the previous values next to each set, a rest timer, and a
@@ -135,7 +40,8 @@ class _GymWorkoutScreenState extends State<GymWorkoutScreen> {
   final _title = TextEditingController();
   final _notes = TextEditingController();
   final _place = TextEditingController(); // gym: name, city
-  int? _feel; // how the workout felt, 1 to 5
+  int? _feel; // how you felt, 1 (weak) to 5 (strong)
+  int? _effort; // how hard it was, 1 (very easy) to 10 (maximal effort)
   String _feedback = ''; // a few words about the workout, written at the end
   final List<_GEx> _ex = [];
   final List<_GSet> _graveyard = []; // removed sets, disposed at the end
@@ -148,6 +54,9 @@ class _GymWorkoutScreenState extends State<GymWorkoutScreen> {
   static const _defaultChoices = [30, 60, 90, 120, 150, 180, 240, 300];
   Timer? _timer;
   Timer? _saveTimer;
+  _GSet? _watchSet; // the set whose stopwatch is running
+  DateTime? _watchStart;
+  Timer? _watchTimer;
   bool _finished = false;
   Map<String, List<LiftSession>> _history = {};
 
@@ -177,6 +86,7 @@ class _GymWorkoutScreenState extends State<GymWorkoutScreen> {
       for (final l in w.notes.split('\n')) {
         if (l.startsWith('Place: ')) _place.text = l.substring(7);
         if (l.startsWith('Feel: ')) _feel = int.tryParse(l.substring(6).split('/').first.trim());
+        if (l.startsWith('Effort: ')) _effort = int.tryParse(l.substring(8).split('/').first.trim());
         if (l.startsWith('Feedback: ')) _feedback = l.substring(10);
       }
       for (final ex in w.exercises) {
@@ -210,6 +120,7 @@ class _GymWorkoutScreenState extends State<GymWorkoutScreen> {
     }
     _timer?.cancel();
     _saveTimer?.cancel();
+    _watchTimer?.cancel();
     _title.dispose();
     _notes.dispose();
     _place.dispose();
@@ -242,18 +153,26 @@ class _GymWorkoutScreenState extends State<GymWorkoutScreen> {
     for (final s in ((ex['sets'] as List?) ?? const [])) {
       final m = (s as Map).cast<String, dynamic>();
       final kg = (m['kg'] as num?)?.toDouble() ?? 0;
+      final assist = (m['assist'] as num?)?.toDouble() ?? 0;
       final reps = (m['reps'] as num?)?.toDouble();
       final rpe = (m['rpe'] as num?)?.toDouble();
+      final sec = (m['sec'] as num?)?.toDouble() ?? 0;
+      final km = (m['km'] as num?)?.toDouble() ?? 0;
       sets.add(_GSet(
         type: (m['type'] ?? 'normal').toString(),
-        kg: kg > 0 ? rawNum(kg) : '',
+        // an assisted set keeps the help in the same box
+        kg: assist > 0 ? rawNum(assist) : (kg > 0 ? rawNum(kg) : ''),
         reps: reps == null ? '' : rawNum(reps),
         rpe: rpe == null ? '' : rawNum(rpe),
+        sec: sec > 0 ? _hhmmss(sec.round()) : '',
+        km: km > 0 ? rawNum(km) : '',
         done: done,
       ));
     }
     if (sets.isEmpty) sets.add(_GSet());
-    final g = _GEx((ex['name'] ?? '').toString(), sets)
+    final exName = (ex['name'] ?? '').toString();
+    final g = _GEx(exName, sets)
+      ..kind = (ex['kind'] ?? findExercise(exName)?.kind ?? _guessKind((ex['sets'] as List?) ?? const [])).toString()
       ..ss = ex['ss']?.toString()
       ..note = (ex['note'] ?? '').toString();
     g.machine = (ex['mach'] ?? '').toString();
@@ -294,18 +213,28 @@ class _GymWorkoutScreenState extends State<GymWorkoutScreen> {
         'notes': _notes.text,
         'place': _place.text,
         'feel': _feel,
+        'effort': _effort,
         'feedback': _feedback,
         'ex': [
           for (final e in _ex)
             {
               'name': e.name,
+              'kind': e.kind,
               'ss': e.ss,
               'note': e.note,
               'mach': e.machine,
               'cfg': settingsToJson(e.cfg),
               'sets': [
                 for (final s in e.sets)
-                  {'t': s.type, 'kg': s.kg.text, 'reps': s.reps.text, 'rpe': s.rpe.text, 'done': s.done}
+                  {
+                    't': s.type,
+                    'kg': s.kg.text,
+                    'reps': s.reps.text,
+                    'rpe': s.rpe.text,
+                    'sec': s.sec.text,
+                    'km': s.km.text,
+                    'done': s.done
+                  }
               ],
             }
         ],
@@ -327,6 +256,7 @@ class _GymWorkoutScreenState extends State<GymWorkoutScreen> {
       _notes.text = (d['notes'] ?? '').toString();
       _place.text = (d['place'] ?? '').toString();
       _feel = (d['feel'] as num?)?.toInt();
+      _effort = (d['effort'] as num?)?.toInt();
       _feedback = (d['feedback'] ?? '').toString();
       for (final e in (d['ex'] as List)) {
         final m = (e as Map).cast<String, dynamic>();
@@ -337,10 +267,13 @@ class _GymWorkoutScreenState extends State<GymWorkoutScreen> {
               kg: (s['kg'] ?? '').toString(),
               reps: (s['reps'] ?? '').toString(),
               rpe: (s['rpe'] ?? '').toString(),
+              sec: (s['sec'] ?? '').toString(),
+              km: (s['km'] ?? '').toString(),
               done: s['done'] == true,
             )
         ];
         _ex.add(_GEx((m['name'] ?? '').toString(), sets.isEmpty ? [_GSet()] : sets)
+          ..kind = (m['kind'] ?? 'wr').toString()
           ..ss = m['ss']?.toString()
           ..note = (m['note'] ?? '').toString()
           ..machine = (m['mach'] ?? '').toString()
@@ -365,6 +298,7 @@ class _GymWorkoutScreenState extends State<GymWorkoutScreen> {
 
   /// The same set number in your last session of this exercise.
   LiftSet? _prevSet(_GEx e, int workingIndex) {
+    if (!_usesReps(e.kind)) return null;
     final hist = _history[e.name.trim().toLowerCase()];
     if (hist == null || hist.isEmpty) return null;
     final sets = hist.last.sets;
@@ -428,7 +362,7 @@ class _GymWorkoutScreenState extends State<GymWorkoutScreen> {
   /// Suggestion for working set number [workingIndex] of [e], from the same
   /// set in the last session (the last set if there were fewer).
   SetHint? _hint(_GEx e, int workingIndex) {
-    if (_editing) return null;
+    if (_editing || !_usesReps(e.kind)) return null;
     final hist = _history[e.name.trim().toLowerCase()];
     if (hist == null || hist.isEmpty) return null;
     final sets = hist.last.sets;
@@ -472,13 +406,14 @@ class _GymWorkoutScreenState extends State<GymWorkoutScreen> {
 
   void _toggleDone(_GEx e, _GSet s, int workingIndex, bool v) {
     if (v) {
+      if (identical(_watchSet, s)) _stopWatch(); // the time is filled in
       final prev = s.type == 'warmup' ? null : _prevSet(e, workingIndex);
       if (s.reps.text.trim().isEmpty && prev != null) {
         s.reps.text = rawNum(prev.reps);
         if (s.kg.text.trim().isEmpty && prev.kg > 0) s.kg.text = rawNum(prev.kg);
       }
-      if ((parseNum(s.reps.text) ?? 0) <= 0) {
-        _snack('Enter the repetitions first.');
+      if (!_hasValue(e, s)) {
+        _snack(_missingText(e.kind));
         return;
       }
       if (!_editing) {
@@ -499,6 +434,7 @@ class _GymWorkoutScreenState extends State<GymWorkoutScreen> {
     final name = await pickExercise(context, _history);
     if (name == null || name.trim().isEmpty) return;
     final g = _GEx(name.trim(), [_GSet()]);
+    g.kind = findExercise(g.name)?.kind ?? 'wr';
     final saved = loadExerciseSetup(g.name);
     g.machine = saved.machine;
     g.cfg = saved.settings;
@@ -521,70 +457,12 @@ class _GymWorkoutScreenState extends State<GymWorkoutScreen> {
   /// At the end: the gym, how it felt and a few words about the workout.
   /// Returns true to save the workout.
   Future<bool> _finishDialog() async {
-    final fb = TextEditingController(text: _feedback);
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setS) => AlertDialog(
-          title: Text(_editing ? 'Save the workout' : 'Finish the workout'),
-          content: SizedBox(
-            width: 420,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  TextField(
-                    controller: _place,
-                    decoration: const InputDecoration(
-                      labelText: 'Gym (name, city)',
-                      prefixIcon: Icon(Icons.place_outlined),
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  const Text('How did it feel?'),
-                  Wrap(
-                    spacing: 6,
-                    children: [
-                      for (var n = 1; n <= 5; n++)
-                        ChoiceChip(
-                          label: Text('$n'),
-                          selected: _feel == n,
-                          onSelected: (v) => setS(() => _feel = v ? n : null),
-                        ),
-                    ],
-                  ),
-                  const Text('1 = hard day, 5 = great', style: TextStyle(fontSize: 11)),
-                  const SizedBox(height: 14),
-                  TextField(
-                    controller: fb,
-                    minLines: 2,
-                    maxLines: 5,
-                    decoration: const InputDecoration(
-                      labelText: 'Feedback on the workout',
-                      hintText: 'Energy, pain, what to change next time...',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: const Text('Back')),
-            TextButton(
-                onPressed: () => Navigator.pop(context, true),
-                child: Text(_editing ? 'Save' : 'Finish')),
-          ],
-        ),
-      ),
-    );
-    _feedback = fb.text.trim().replaceAll('\n', ' / ');
-    Future.delayed(const Duration(seconds: 1), fb.dispose);
-    return ok == true;
+    final r = await _askFinishDetails(context,
+        editing: _editing, place: _place, feel: _feel, effort: _effort, feedback: _feedback);
+    _feel = r.feel;
+    _effort = r.effort;
+    _feedback = r.feedback;
+    return r.ok;
   }
 
   Future<void> _discard() async {
@@ -606,60 +484,34 @@ class _GymWorkoutScreenState extends State<GymWorkoutScreen> {
     if (mounted) Navigator.pop(context, false);
   }
 
-  List<String> _records(List<Map<String, dynamic>> exs) {
-    final out = <String>[];
-    for (final ex in exs) {
-      final name = ex['name'] as String;
-      final hist = _history[name.toLowerCase()] ?? [];
-      if (hist.isEmpty) continue;
-      var best1 = 0.0, bestKg = 0.0;
-      for (final s in hist) {
-        final e = s.best1rm;
-        if (e != null && e > best1) best1 = e;
-        if (s.maxKg > bestKg) bestKg = s.maxKg;
-      }
-      var new1 = 0.0, newKg = 0.0;
-      var newSet = '';
-      for (final s in (ex['sets'] as List)) {
-        final m = (s as Map).cast<String, dynamic>();
-        if (m['type'] == 'warmup') continue;
-        final kg = (m['kg'] as num).toDouble();
-        final reps = (m['reps'] as num).toDouble();
-        final e = e1rm(kg, reps);
-        if (e != null && e > new1) {
-          new1 = e;
-          newSet = '${rawNum(kg)} x ${reps.round()}';
-        }
-        if (kg > newKg) newKg = kg;
-      }
-      if (best1 > 0 && new1 > best1) {
-        out.add('$name: new best estimated 1RM, ${fmt(new1)} kg ($newSet)');
-      } else if (bestKg > 0 && newKg > bestKg) {
-        out.add('$name: new heaviest weight, ${fmt(newKg)} kg');
-      }
-    }
-    return out;
-  }
+  List<String> _records(List<Map<String, dynamic>> exs) => _newRecordsOf(exs, _history);
 
   Future<void> _finish() async {
     final exs = <Map<String, dynamic>>[];
     for (final e in _ex) {
       final sets = <Map<String, dynamic>>[];
       for (final s in e.sets) {
-        if (!s.done) continue;
-        final reps = parseNum(s.reps.text) ?? 0;
-        if (reps <= 0) continue;
+        if (!s.done || !_hasValue(e, s)) continue;
         final rpe = parseNum(s.rpe.text);
+        final kgBox = parseNum(s.kg.text) ?? 0.0;
+        final reps = parseNum(s.reps.text) ?? 0.0;
+        final sec = _parseSeconds(s.sec.text) ?? 0.0;
+        final km = parseNum(s.km.text) ?? 0.0;
         sets.add({
           'type': s.type,
-          'kg': parseNum(s.kg.text) ?? 0.0,
-          'reps': reps,
+          // the help of an assisted set is not a weight that was lifted
+          'kg': e.kind == 'ab' ? 0.0 : kgBox,
+          if (e.kind == 'ab' && kgBox > 0) 'assist': kgBox,
+          if (reps > 0) 'reps': reps,
+          if (sec > 0) 'sec': sec,
+          if (km > 0) 'km': km,
           if (rpe != null && rpe >= 1 && rpe <= 10) 'rpe': rpe,
         });
       }
       if (sets.isNotEmpty) {
         exs.add({
           'name': e.name.trim(),
+          if (e.kind != 'wr') 'kind': e.kind,
           'sets': sets,
           if (e.ss != null) 'ss': e.ss,
           if (e.note.trim().isNotEmpty) 'note': e.note.trim(),
@@ -685,6 +537,7 @@ class _GymWorkoutScreenState extends State<GymWorkoutScreen> {
       strengthNotes(exs),
       if (place.isNotEmpty) 'Place: $place',
       if (_feel != null) 'Feel: $_feel/5',
+      if (_effort != null) 'Effort: $_effort/10',
       if (_feedback.isNotEmpty) 'Feedback: $_feedback',
       if (userNote.isNotEmpty) 'Note: $userNote',
     ].join('\n');
@@ -719,61 +572,16 @@ class _GymWorkoutScreenState extends State<GymWorkoutScreen> {
     _saveTimer?.cancel();
     if (!_editing) _clearDraft();
     if (!mounted) return;
-    await showDialog<void>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(_editing ? 'Workout updated' : 'Workout saved'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('${fmtDur(w.minutes)}, ${metrics['sets']!.round()} sets, '
-                '${fmt(metrics['volume_kg']!)} kg volume'),
-            if (prs.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              const Text('New records', style: TextStyle(fontWeight: FontWeight.w600)),
-              for (final p in prs) Text(p),
-            ],
-          ],
-        ),
-        actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('OK'))],
-      ),
-    );
+    await showWorkoutSummary(context, w,
+        records: prs, title: _editing ? 'Workout updated' : 'Workout saved');
     if (!_editing && mounted) await _offerRoutineUpdate(exs);
     if (mounted) Navigator.pop(context, true);
   }
 
   /// After a workout that was started from a routine: use today's weights
   /// and reps the next time.
-  Future<void> _offerRoutineUpdate(List<Map<String, dynamic>> done) async {
-    final id = widget.routineId;
-    if (id == null) return;
-    final found = AppDb.instance.loadItems('gym_template').where((i) => i.id == id).toList();
-    if (found.isEmpty) return;
-    final r = found.first;
-    final doneByName = {
-      for (final e in routineExercises(done)) (e['name'] as String).toLowerCase(): e
-    };
-    final old = routineExercisesOf(r);
-    final next = [
-      for (final e in old) doneByName[(e['name'] ?? '').toString().toLowerCase()] ?? e
-    ];
-    if (jsonEncode(next) == jsonEncode(old)) return; // nothing changed
-    final yes = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Update the routine?'),
-        content: Text('Use the weights and reps of this workout in "${r.data['name']}" '
-            'the next time you start it.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Keep as is')),
-          TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Update')),
-        ],
-      ),
-    );
-    if (yes != true) return;
-    AppDb.instance.saveItem('gym_template', id, {...r.data, 'exercises': next});
-  }
+  Future<void> _offerRoutineUpdate(List<Map<String, dynamic>> done) =>
+      _routineUpdateOffer(context, widget.routineId, done);
 
   // ---------- supersets, warm-ups, drop sets, notes ----------
 
@@ -979,11 +787,138 @@ class _GymWorkoutScreenState extends State<GymWorkoutScreen> {
             isDense: true,
             border: const OutlineInputBorder(),
             hintText: hint,
-            contentPadding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+            contentPadding: const EdgeInsets.symmetric(vertical: 11, horizontal: 4),
           ),
           onChanged: (_) => _scheduleSave(),
         ),
       );
+
+  // ---------- exercise types and the stopwatch ----------
+
+  /// Is there something to save in this set, for the type of the exercise?
+  bool _hasValue(_GEx e, _GSet s) {
+    final sec = _parseSeconds(s.sec.text) ?? 0;
+    final km = parseNum(s.km.text) ?? 0;
+    return switch (e.kind) {
+      'du' || 'dw' => sec > 0,
+      'dd' => sec > 0 || km > 0,
+      'wd' => km > 0,
+      _ => (parseNum(s.reps.text) ?? 0) > 0,
+    };
+  }
+
+  String _missingText(String kind) => switch (kind) {
+        'du' || 'dw' => 'Enter the time first.',
+        'dd' => 'Enter the time or the distance first.',
+        'wd' => 'Enter the distance first.',
+        _ => 'Enter the repetitions first.',
+      };
+
+  /// Choose the type of an exercise (weight and reps, duration, ...). It is
+  /// remembered for this exercise in the exercise library.
+  Future<void> _pickKind(_GEx e) async {
+    final k = await showDialog<String>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: Text('Type of ${e.name}'),
+        children: [
+          for (final x in exerciseKinds.entries)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, x.key),
+              child: Text(x.value,
+                  style: TextStyle(
+                      fontWeight: e.kind == x.key ? FontWeight.w700 : FontWeight.normal)),
+            ),
+        ],
+      ),
+    );
+    if (k == null || k == e.kind || !mounted) return;
+    setState(() => e.kind = k);
+    final lib = findExercise(e.name);
+    saveCustomExercise(LibExercise(
+      e.name.trim(),
+      lib?.equipment ?? 'other',
+      k,
+      lib?.muscles ?? muscleProfileOf(e.name, loadMuscleOverrides()),
+      custom: true,
+      id: (lib != null && lib.custom) ? lib.id : '',
+    ));
+    _scheduleSave();
+  }
+
+  /// One stopwatch at a time: it fills the time box of a set.
+  void _toggleWatch(_GSet s) {
+    if (identical(_watchSet, s)) {
+      _stopWatch();
+      return;
+    }
+    _stopWatch();
+    _watchSet = s;
+    _watchStart = DateTime.now();
+    _watchTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      final st = _watchStart;
+      final ws = _watchSet;
+      if (st == null || ws == null) return;
+      ws.sec.text = _hhmmss(DateTime.now().difference(st).inSeconds);
+    });
+    setState(() {});
+  }
+
+  void _stopWatch() {
+    _watchTimer?.cancel();
+    _watchTimer = null;
+    final s = _watchSet;
+    final st = _watchStart;
+    _watchSet = null;
+    _watchStart = null;
+    if (s != null && st != null) {
+      s.sec.text = _hhmmss(DateTime.now().difference(st).inSeconds);
+    }
+    if (mounted) setState(() {});
+    _scheduleSave();
+  }
+
+  Widget _timeBox(_GSet s) {
+    final running = identical(_watchSet, s);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: TextField(
+        controller: s.sec,
+        textAlign: TextAlign.center,
+        keyboardType: TextInputType.number,
+        inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9:.,]'))],
+        decoration: InputDecoration(
+          isDense: true,
+          border: const OutlineInputBorder(),
+          hintText: 'm:ss',
+          contentPadding: const EdgeInsets.symmetric(vertical: 11, horizontal: 4),
+          suffixIcon: IconButton(
+            tooltip: running ? 'Stop the stopwatch' : 'Start the stopwatch',
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+            icon: Icon(running ? Icons.stop_circle_outlined : Icons.play_circle_outline,
+                size: 20),
+            onPressed: () => _toggleWatch(s),
+          ),
+        ),
+        onChanged: (_) => _scheduleSave(),
+      ),
+    );
+  }
+
+  Widget _fieldBox(_GSet s, String field, SetHint? hint) {
+    switch (field) {
+      case 'kg':
+        return _numBox(s.kg, hint: (hint != null && hint.kg > 0) ? rawNum(hint.kg) : null);
+      case 'reps':
+        return _numBox(s.reps, hint: hint == null ? null : rawNum(hint.reps));
+      case 'km':
+        return _numBox(s.km);
+      default:
+        return _timeBox(s);
+    }
+  }
 
   Widget _setRow(_GEx e, int j) {
     final s = e.sets[j];
@@ -996,8 +931,14 @@ class _GymWorkoutScreenState extends State<GymWorkoutScreen> {
     };
     final prev = s.type == 'warmup' ? null : _prevSet(e, workingIndex);
     final hint = (s.type == 'warmup' || s.type == 'dropset') ? null : _hint(e, workingIndex);
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 3),
+    final cs = Theme.of(context).colorScheme;
+    final record = s.done && s.type != 'warmup' && _isRecordSet(e, s);
+    Widget row = Container(
+      margin: const EdgeInsets.symmetric(vertical: 3),
+      decoration: BoxDecoration(
+        color: s.done ? cs.primaryContainer.withValues(alpha: 0.45) : null,
+        borderRadius: BorderRadius.circular(10),
+      ),
       child: Row(
         children: [
           SizedBox(
@@ -1047,21 +988,69 @@ class _GymWorkoutScreenState extends State<GymWorkoutScreen> {
               ),
             ),
           ),
-          Expanded(
-              child: _numBox(s.kg,
-                  hint: (hint != null && hint.kg > 0) ? rawNum(hint.kg) : null)),
-          Expanded(child: _numBox(s.reps, hint: hint == null ? null : rawNum(hint.reps))),
+          for (final f in _fieldsOf(e.kind)) Expanded(child: _fieldBox(s, f, hint)),
           SizedBox(width: 56, child: _numBox(s.rpe)),
           SizedBox(
-            width: 48,
-            child: Checkbox(
-              value: s.done,
-              onChanged: (v) => _toggleDone(e, s, workingIndex, v ?? false),
+            width: 72,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                if (record)
+                  const Tooltip(
+                    message: 'New best',
+                    child: Icon(Icons.emoji_events, color: Colors.amber, size: 20),
+                  ),
+                Transform.scale(
+                  scale: 1.15,
+                  child: Checkbox(
+                    value: s.done,
+                    onChanged: (v) => _toggleDone(e, s, workingIndex, v ?? false),
+                  ),
+                ),
+              ],
             ),
           ),
         ],
       ),
     );
+    // on a phone a set can also be swiped away
+    final platform = Theme.of(context).platform;
+    if (platform == TargetPlatform.android || platform == TargetPlatform.iOS) {
+      row = Dismissible(
+        key: ObjectKey(s),
+        direction: DismissDirection.endToStart,
+        background: Container(
+          alignment: Alignment.centerRight,
+          padding: const EdgeInsets.only(right: 16),
+          decoration: BoxDecoration(
+            color: cs.errorContainer,
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Icon(Icons.delete_outline, color: cs.onErrorContainer),
+        ),
+        onDismissed: (_) {
+          setState(() => _graveyard.add(e.sets.removeAt(j)));
+          _scheduleSave();
+        },
+        child: row,
+      );
+    }
+    return row;
+  }
+
+  /// Is this set better than everything of the earlier workouts (estimated 1RM)?
+  bool _isRecordSet(_GEx e, _GSet s) {
+    if (_editing || !_usesReps(e.kind)) return false;
+    final v = e1rm(parseNum(s.kg.text) ?? 0, parseNum(s.reps.text) ?? 0);
+    if (v == null) return false;
+    double? before;
+    for (final sess in (_history[e.name.trim().toLowerCase()] ?? const <LiftSession>[])) {
+      for (final x in sess.sets) {
+        final w = e1rm(x.kg, x.reps);
+        if (w != null && (before == null || w > before)) before = w;
+      }
+    }
+    return before != null && v > before + 0.05;
   }
 
   /// The machine and settings of an exercise in one line; tap to change.
@@ -1092,8 +1081,22 @@ class _GymWorkoutScreenState extends State<GymWorkoutScreen> {
   Widget _exerciseCard(int i) {
     final e = _ex[i];
     const head = TextStyle(fontSize: 11, fontWeight: FontWeight.w600);
+    // exercises of one superset share a coloured stripe
+    Color? stripe;
+    if (e.ss != null) {
+      final ids = <String>[];
+      for (final x in _ex) {
+        if (x.ss != null && !ids.contains(x.ss)) ids.add(x.ss!);
+      }
+      const colors = [Colors.orange, Colors.teal, Colors.purple, Colors.pink];
+      stripe = colors[ids.indexOf(e.ss!) % colors.length];
+    }
     return Card(
-      child: Padding(
+      clipBehavior: Clip.antiAlias,
+      child: Container(
+        decoration: stripe == null
+            ? null
+            : BoxDecoration(border: Border(left: BorderSide(color: stripe, width: 5))),
         padding: const EdgeInsets.all(12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1135,6 +1138,7 @@ class _GymWorkoutScreenState extends State<GymWorkoutScreen> {
                     if (v == 'drop') _addDropSet(e);
                     if (v == 'note') _editNote(e);
                     if (v == 'setup') _editSetup(e);
+                    if (v == 'kind') _pickKind(e);
                     if (v == 'remove') {
                       setState(() {
                         _graveyard.addAll(_ex.removeAt(i).sets);
@@ -1159,6 +1163,7 @@ class _GymWorkoutScreenState extends State<GymWorkoutScreen> {
                           value: 'unsuperset', child: Text('Remove from the superset')),
                     const PopupMenuItem(
                         value: 'setup', child: Text('Machine and settings...')),
+                    const PopupMenuItem(value: 'kind', child: Text('Exercise type...')),
                     PopupMenuItem(
                         value: 'note',
                         child: Text(e.note.isEmpty ? 'Add a note' : 'Edit the note')),
@@ -1189,14 +1194,14 @@ class _GymWorkoutScreenState extends State<GymWorkoutScreen> {
               ),
             _hintLine(e),
             _e1rmLine(e),
-            const Row(
+            Row(
               children: [
-                SizedBox(width: 40, child: Center(child: Text('SET', style: head))),
-                SizedBox(width: 84, child: Center(child: Text('PREVIOUS', style: head))),
-                Expanded(child: Center(child: Text('KG', style: head))),
-                Expanded(child: Center(child: Text('REPS', style: head))),
-                SizedBox(width: 56, child: Center(child: Text('RPE', style: head))),
-                SizedBox(width: 48),
+                const SizedBox(width: 40, child: Center(child: Text('SET', style: head))),
+                const SizedBox(width: 84, child: Center(child: Text('PREVIOUS', style: head))),
+                for (final f in _fieldsOf(e.kind))
+                  Expanded(child: Center(child: Text(_labelOf(e.kind, f), style: head))),
+                const SizedBox(width: 56, child: Center(child: Text('RPE', style: head))),
+                const SizedBox(width: 72),
               ],
             ),
             for (var j = 0; j < e.sets.length; j++) _setRow(e, j),
@@ -1207,6 +1212,7 @@ class _GymWorkoutScreenState extends State<GymWorkoutScreen> {
                   e.sets.add(_GSet(
                     kg: last?.kg.text ?? '',
                     reps: last?.reps.text ?? '',
+                    km: last?.km.text ?? '',
                   ));
                 });
                 _scheduleSave();
@@ -1217,6 +1223,45 @@ class _GymWorkoutScreenState extends State<GymWorkoutScreen> {
           ],
         ),
       ),
+    );
+  }
+
+  /// The rest timer stays at the bottom of the screen while you scroll.
+  Widget _restBar() {
+    if (_editing) return const SizedBox.shrink();
+    return ValueListenableBuilder<int>(
+      valueListenable: _rest,
+      builder: (context, left, _) => left <= 0
+          ? const SizedBox.shrink()
+          : Material(
+              elevation: 8,
+              color: Theme.of(context).colorScheme.surfaceContainerHigh,
+              child: SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.timer_outlined),
+                      const SizedBox(width: 8),
+                      Text('Rest  ${_mmss(left)}',
+                          style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16)),
+                      const Spacer(),
+                      TextButton(
+                          onPressed: () => _rest.value = left > 15 ? left - 15 : 1,
+                          child: const Text('-15 s')),
+                      TextButton(
+                          onPressed: () => _rest.value = left + 15,
+                          child: const Text('+15 s')),
+                      IconButton(
+                          icon: const Icon(Icons.close),
+                          tooltip: 'Skip',
+                          onPressed: () => _rest.value = 0),
+                    ],
+                  ),
+                ),
+              ),
+            ),
     );
   }
 
@@ -1255,6 +1300,7 @@ class _GymWorkoutScreenState extends State<GymWorkoutScreen> {
           ),
         ],
       ),
+      bottomNavigationBar: _restBar(),
       body: ListView(
         padding: const EdgeInsets.all(12),
         children: [
@@ -1297,36 +1343,6 @@ class _GymWorkoutScreenState extends State<GymWorkoutScreen> {
             onChanged: (_) => _scheduleSave(),
           ),
           const SizedBox(height: 8),
-          if (!_editing)
-            ValueListenableBuilder<int>(
-              valueListenable: _rest,
-              builder: (context, left, _) => left <= 0
-                  ? const SizedBox.shrink()
-                  : Card(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                        child: Row(
-                          children: [
-                            const Icon(Icons.timer_outlined),
-                            const SizedBox(width: 8),
-                            Text('Rest  ${_mmss(left)}',
-                                style: const TextStyle(fontWeight: FontWeight.w600)),
-                            const Spacer(),
-                            TextButton(
-                                onPressed: () => _rest.value = left > 15 ? left - 15 : 1,
-                                child: const Text('-15 s')),
-                            TextButton(
-                                onPressed: () => _rest.value = left + 15,
-                                child: const Text('+15 s')),
-                            IconButton(
-                                icon: const Icon(Icons.close),
-                                tooltip: 'Skip',
-                                onPressed: () => _rest.value = 0),
-                          ],
-                        ),
-                      ),
-                    ),
-            ),
           ReorderableListView(
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),

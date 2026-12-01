@@ -5,6 +5,7 @@ import '../db.dart';
 import '../metrics.dart';
 import '../nutrients.dart';
 import '../scatter_chart.dart';
+import '../widgets.dart' show EmptyState;
 import 'workout_detail_screen.dart';
 
 double? _e1rm(double kg, double reps) {
@@ -96,8 +97,10 @@ class _ExerciseListScreenState extends State<ExerciseListScreen> {
           ),
           Expanded(
             child: list.isEmpty
-                ? const Center(
-                    child: Text('No exercises yet. Import your Hevy workouts first.'))
+                ? const EmptyState(
+                    icon: Icons.show_chart,
+                    title: 'No exercises yet',
+                    hint: 'Log a gym workout or import your Hevy workouts first.')
                 : ListView.builder(
                     itemCount: list.length,
                     itemBuilder: (context, i) {

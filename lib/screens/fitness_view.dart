@@ -39,15 +39,7 @@ Widget zoneBars(BuildContext context, ZoneResult z) {
                       style: const TextStyle(fontSize: 12)),
                 ],
               ),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(4),
-                child: LinearProgressIndicator(
-                  value: z.minutes[i] / total,
-                  minHeight: 8,
-                  color: colors[i],
-                  backgroundColor: Theme.of(context).colorScheme.outlineVariant.withAlpha(70),
-                ),
-              ),
+              SoftBar(value: z.minutes[i] / total, color: colors[i], height: 8),
             ],
           ),
         ),
@@ -272,14 +264,10 @@ class _FitnessViewState extends State<FitnessView> {
                         child: Text('${_dm(_loads[i].start)}${i == _loads.length - 1 ? '*' : ''}',
                             style: const TextStyle(fontSize: 12))),
                     Expanded(
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(4),
-                        child: LinearProgressIndicator(
-                          value: maxLoad <= 0 ? 0 : _loads[i].load / maxLoad,
-                          minHeight: 10,
-                          color: i == _loads.length - 1 ? cs.primary.withAlpha(120) : cs.primary,
-                          backgroundColor: cs.outlineVariant.withAlpha(70),
-                        ),
+                      child: SoftBar(
+                        value: maxLoad <= 0 ? 0 : _loads[i].load / maxLoad,
+                        color: i == _loads.length - 1 ? cs.primary.withAlpha(120) : cs.primary,
+                        height: 10,
                       ),
                     ),
                     SizedBox(

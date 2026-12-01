@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import '../chart_tip.dart';
 import '../db.dart';
 import '../workout_types.dart';
 
@@ -243,19 +244,27 @@ class _WeeklyVolumeScreenState extends State<WeeklyVolumeScreen> {
           const SizedBox(height: 4),
           SizedBox(
             height: 230,
-            child: CustomPaint(
-              size: Size.infinite,
-              painter: _WeeklyChartPainter(
-                weeks: weeks,
-                metric: metric,
-                stats: stats,
-                barColor: scheme.primary,
-                avgColor: scheme.tertiary,
-                trendColor: scheme.error,
-                textColor: scheme.onSurface,
-                gridColor: scheme.outlineVariant,
+            child: ChartProbe(
+              builder: (context, pos) => CustomPaint(
+                size: Size.infinite,
+                painter: _WeeklyChartPainter(
+                  weeks: weeks,
+                  metric: metric,
+                  stats: stats,
+                  barColor: scheme.primary,
+                  avgColor: scheme.tertiary,
+                  trendColor: scheme.error,
+                  textColor: scheme.onSurface,
+                  gridColor: scheme.outlineVariant,
+                  scheme: scheme,
+                  hover: pos,
+                ),
               ),
             ),
+          ),
+          const Padding(
+            padding: EdgeInsets.only(top: 4),
+            child: Text('Hover or tap a bar for the exact value.', style: TextStyle(fontSize: 12)),
           ),
           Wrap(
             spacing: 12,
@@ -438,6 +447,8 @@ class _WeeklyChartPainter extends CustomPainter {
   final _Metric metric;
   final _Stats? stats;
   final Color barColor, avgColor, trendColor, textColor, gridColor;
+  final ColorScheme scheme;
+  final Offset? hover; // where the mouse or finger is
   _WeeklyChartPainter({
     required this.weeks,
     required this.metric,
@@ -447,6 +458,8 @@ class _WeeklyChartPainter extends CustomPainter {
     required this.trendColor,
     required this.textColor,
     required this.gridColor,
+    required this.scheme,
+    this.hover,
   });
 
   void _text(Canvas c, String s, Offset at, {bool right = false, bool center = false}) {
@@ -502,7 +515,7 @@ class _WeeklyChartPainter extends CustomPainter {
 
     // grid and y labels
     final grid = Paint()
-      ..color = gridColor
+      ..color = gridColor.withValues(alpha: 0.5)
       ..strokeWidth = 1;
     for (var k = 0; k <= 4; k++) {
       final v = maxY * k / 4;
@@ -519,14 +532,22 @@ class _WeeklyChartPainter extends CustomPainter {
       if (v == null || v <= 0) continue;
       final p = Paint()..color = i == n - 1 ? barColor.withAlpha(90) : barColor.withAlpha(200);
       final y = yAt(v);
-      canvas.drawRect(Rect.fromLTRB(xAt(i) - bw / 2, y, xAt(i) + bw / 2, top + plotH), p);
+      final r = math.min(5.0, bw / 2);
+      canvas.drawRRect(
+          RRect.fromRectAndCorners(
+              Rect.fromLTRB(xAt(i) - bw / 2, y, xAt(i) + bw / 2, top + plotH),
+              topLeft: Radius.circular(r),
+              topRight: Radius.circular(r)),
+          p);
     }
 
     // moving average
     final linePaint = Paint()
       ..color = avgColor
-      ..strokeWidth = 2.2
-      ..style = PaintingStyle.stroke;
+      ..strokeWidth = 2.5
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
     final path = Path();
     var started = false;
     for (var i = 0; i < nComplete; i++) {
@@ -546,8 +567,9 @@ class _WeeklyChartPainter extends CustomPainter {
     if (stats != null && nComplete >= 2) {
       final tp = Paint()
         ..color = trendColor
-        ..strokeWidth = 1.6
-        ..style = PaintingStyle.stroke;
+        ..strokeWidth = 1.8
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round;
       double clampY(double v) => math.max(v, 0);
       canvas.drawLine(
         Offset(xAt(0), yAt(clampY(stats!.intercept))),
@@ -563,8 +585,174 @@ class _WeeklyChartPainter extends CustomPainter {
       _text(canvas, _dm(weeks[i].start), Offset(xAt(i), size.height - bottom / 2 + 2),
           center: true);
     }
+
+    // tooltip for the week under the mouse or finger
+    final hv = hover;
+    if (hv != null) {
+      final i = ((hv.dx - left) / slot).floor().clamp(0, n - 1).toInt();
+      final x = xAt(i);
+      canvas.drawLine(
+          Offset(x, top),
+          Offset(x, top + plotH),
+          Paint()
+            ..color = scheme.outline
+            ..strokeWidth = 1);
+      final end = weeks[i].start.add(const Duration(days: 6));
+      final v = vals[i];
+      final lines = <String>[
+        'Week ${_dm(weeks[i].start)} - ${_dm(end)}${weeks[i].partial ? ' (not finished)' : ''}',
+        v == null ? '${metric.name}: no data' : '${metric.name}: ${metric.fu(v)}',
+        if (avg[i] != null) '4-week average: ${metric.fu(avg[i]!)}',
+      ];
+      paintChartTip(canvas, size, scheme, x, top + 4, lines.join('\n'));
+    }
   }
 
   @override
   bool shouldRepaint(covariant _WeeklyChartPainter old) => true;
+}
+
+/// A compact card: this week's running and gym totals against last week, and
+/// the last 8 weeks as small bars. Tap it to open the full weekly volume
+/// screen. Used on the Today screen and at the top of the Training overview.
+class WeeklyVolumeCard extends StatefulWidget {
+  const WeeklyVolumeCard({super.key});
+
+  @override
+  State<WeeklyVolumeCard> createState() => _WeeklyVolumeCardState();
+}
+
+class _WeeklyVolumeCardState extends State<WeeklyVolumeCard> {
+  List<_Week> _weeks = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  void _load() {
+    _weeks = _buildWeeks(AppDb.instance.loadAllWorkouts(), 7);
+  }
+
+  Widget _bars(List<double> vs, List<String> tips, Color color) {
+    var mx = 0.0;
+    for (final v in vs) {
+      mx = math.max(mx, v);
+    }
+    return SizedBox(
+      height: 36,
+      width: 112,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          for (var i = 0; i < vs.length; i++)
+            Expanded(
+              child: Tooltip(
+                message: tips[i],
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 1.5),
+                  child: Container(
+                    height: mx <= 0 ? 3.0 : math.max(3.0, 36 * vs[i] / mx),
+                    decoration: BoxDecoration(
+                      color: i == vs.length - 1 ? color : color.withValues(alpha: 0.35),
+                      borderRadius: BorderRadius.circular(3),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _row(IconData icon, String label, String big, String small, Widget bars) {
+    final cs = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: cs.primaryContainer,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Icon(icon, size: 20, color: cs.onPrimaryContainer),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant)),
+                Text(big, style: Theme.of(context).textTheme.titleLarge),
+                Text(small, style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
+              ],
+            ),
+          ),
+          bars,
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_weeks.length < 2) return const SizedBox.shrink();
+    final cs = Theme.of(context).colorScheme;
+    final cur = _weeks.last;
+    final prev = _weeks[_weeks.length - 2];
+    final tipsRun = [
+      for (final w in _weeks) 'Week of ${_dm(w.start)}: ${w.runKm.toStringAsFixed(1)} km'
+    ];
+    final tipsGym = [
+      for (final w in _weeks) 'Week of ${_dm(w.start)}: ${w.sets.round()} sets'
+    ];
+    return Card(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(20),
+        onTap: () async {
+          await Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const WeeklyVolumeScreen()),
+          );
+          if (mounted) setState(_load);
+        },
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Text('Weekly volume', style: Theme.of(context).textTheme.titleMedium),
+                  const Spacer(),
+                  Text('This week and the last 8',
+                      style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
+                  Icon(Icons.chevron_right, color: cs.onSurfaceVariant),
+                ],
+              ),
+              _row(
+                Icons.directions_run,
+                'Running',
+                '${cur.runKm.toStringAsFixed(1)} km',
+                '${cur.runs} ${cur.runs == 1 ? 'run' : 'runs'}  |  last week ${prev.runKm.toStringAsFixed(1)} km',
+                _bars([for (final w in _weeks) w.runKm], tipsRun, cs.primary),
+              ),
+              _row(
+                Icons.fitness_center,
+                'Gym',
+                '${cur.sets.round()} sets',
+                '${cur.gyms} ${cur.gyms == 1 ? 'session' : 'sessions'}  |  '
+                    '${(cur.volume / 1000).toStringAsFixed(1)} t  |  last week ${prev.sets.round()} sets',
+                _bars([for (final w in _weeks) w.sets], tipsGym, cs.tertiary),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

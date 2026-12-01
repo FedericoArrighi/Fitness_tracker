@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import '../app_nav.dart';
 import '../widgets.dart';
 import 'exercise_progress_screen.dart';
 import 'fitness_view.dart';
 import 'training_view.dart';
+import 'weekly_volume_screen.dart';
 import 'workouts_screen.dart';
 
 /// The training part of the app: overview and statistics, all workouts, and
@@ -14,11 +16,12 @@ class TrainingHome extends StatelessWidget {
   Widget build(BuildContext context) {
     return SectionTabs(
       title: 'Training',
+      jumpTo: AppNav.trainingTab,
       tabs: const ['Overview', 'Workouts', 'Lifts', 'Fitness'],
       pages: [
         (_) => ListView(
               padding: const EdgeInsets.all(12),
-              children: const [TrainingView()],
+              children: const [WeeklyVolumeCard(), TrainingView()],
             ),
         (_) => const WorkoutsScreen(embedded: true),
         (_) => const ExerciseListScreen(embedded: true),

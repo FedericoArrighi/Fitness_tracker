@@ -4,6 +4,8 @@ import '../db.dart';
 import '../metrics.dart';
 import '../nutrients.dart';
 import '../training_stats.dart';
+import '../chart_tip.dart';
+import '../widgets.dart' show SoftBar;
 import '../workout_types.dart';
 import 'analysis_screen.dart';
 import 'exercise_picker.dart';
@@ -183,7 +185,7 @@ class _TrainingViewState extends State<TrainingView> {
                         Text('${fmtDur(mins[c]!)}  (${(mins[c]! / total * 100).round()} %)'),
                       ],
                     ),
-                    LinearProgressIndicator(value: mins[c]! / total),
+                    SoftBar(value: mins[c]! / total, height: 8),
                   ],
                 ),
               ),
@@ -407,9 +409,12 @@ class _Heatmap extends StatelessWidget {
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       reverse: true, // start at the most recent weeks
-      child: CustomPaint(
-        size: const Size(53 * 14.0 + 4, 7 * 14.0 + 22),
-        painter: _HeatPainter(minutes, cs),
+      child: ChartProbe(
+        drag: false, // a sideways drag scrolls the heatmap
+        builder: (context, pos) => CustomPaint(
+          size: const Size(53 * 14.0 + 4, 7 * 14.0 + 22),
+          painter: _HeatPainter(minutes, cs, pos),
+        ),
       ),
     );
   }
@@ -418,7 +423,8 @@ class _Heatmap extends StatelessWidget {
 class _HeatPainter extends CustomPainter {
   final Map<String, double> minutes;
   final ColorScheme cs;
-  _HeatPainter(this.minutes, this.cs);
+  final Offset? hover;
+  _HeatPainter(this.minutes, this.cs, [this.hover]);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -440,7 +446,7 @@ class _HeatPainter extends CustomPainter {
         canvas.drawRRect(
           RRect.fromRectAndRadius(
               Rect.fromLTWH(wk * (cell) + 2, 18 + dow * cell, cell - gap, cell - gap),
-              const Radius.circular(2)),
+              const Radius.circular(3.5)),
           paint,
         );
         if (dow == 0 && d.month != lastMonth && d.day <= 7) {
@@ -450,6 +456,37 @@ class _HeatPainter extends CustomPainter {
             textDirection: TextDirection.ltr,
           )..layout();
           tp.paint(canvas, Offset(wk * cell + 2, 2));
+        }
+      }
+    }
+
+    // the day under the mouse or finger
+    final hv = hover;
+    if (hv != null) {
+      final wk = ((hv.dx - 2) / cell).floor();
+      final dow = ((hv.dy - 18) / cell).floor();
+      if (wk >= 0 && wk < 53 && dow >= 0 && dow < 7) {
+        final d = DateTime(first.year, first.month, first.day + wk * 7 + dow);
+        if (!d.isAfter(today)) {
+          final m = minutes[dayKey(d)] ?? 0;
+          const names = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+          canvas.drawRRect(
+            RRect.fromRectAndRadius(
+                Rect.fromLTWH(wk * cell + 2, 18 + dow * cell, cell - gap, cell - gap),
+                const Radius.circular(3.5)),
+            Paint()
+              ..color = cs.onSurface
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 1.5,
+          );
+          paintChartTip(
+              canvas,
+              size,
+              cs,
+              wk * cell + 2 + cell / 2,
+              18 + dow * cell + cell + 2,
+              '${names[d.weekday - 1]} ${d.day}.${d.month}.${d.year}\n'
+              '${m <= 0 ? 'No training' : '${m.round()} min of training'}');
         }
       }
     }

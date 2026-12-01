@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../db.dart';
 import '../nutrients.dart';
 import '../online.dart';
+import '../widgets.dart' show EmptyState;
 import 'barcode_screen.dart';
 import 'food_edit_screen.dart';
 import 'online_search_screen.dart';
@@ -42,12 +43,18 @@ class FoodsScreen extends StatefulWidget {
   /// In pickMode: the meal the food is for. The foods you log most often in
   /// this meal are listed first.
   final String? meal;
+
+  /// With this, a food you tap is handed to the function and the list stays
+  /// open, so several foods can be added in a row. Without it the food is
+  /// returned and the screen closes.
+  final Future<void> Function(Food food)? onPick;
   const FoodsScreen({
     super.key,
     this.pickMode = false,
     this.includeRecipes = false,
     this.initialFavorites = false,
     this.meal,
+    this.onPick,
   });
 
   @override
@@ -67,6 +74,8 @@ class _FoodsScreenState extends State<FoodsScreen> {
   bool _onlyFavs = false;
   Set<String> _favs = {};
   Set<String> _frequentIds = {}; // the first foods of the list, if shown
+  final TextEditingController _search = TextEditingController();
+  int _added = 0; // foods added in this visit (with onPick)
 
   @override
   void initState() {
@@ -78,7 +87,23 @@ class _FoodsScreenState extends State<FoodsScreen> {
   @override
   void dispose() {
     _debounce?.cancel();
+    _search.dispose();
     super.dispose();
+  }
+
+  /// A food was chosen: close with it, or hand it on and stay (onPick).
+  Future<void> _pick(Food f) async {
+    final cb = widget.onPick;
+    if (cb == null) {
+      Navigator.pop(context, f);
+      return;
+    }
+    await cb(f);
+    if (!mounted) return;
+    // ready for the next food: empty search, the usual foods of the meal again
+    _search.clear();
+    _added++;
+    _onChanged('');
   }
 
   void _loadLocal() {
@@ -206,7 +231,7 @@ class _FoodsScreenState extends State<FoodsScreen> {
     if (widget.pickMode) {
       AppDb.instance.saveFood(f); // keep it for next time
       if (!mounted) return;
-      Navigator.pop(context, f);
+      await _pick(f);
       return;
     }
     final saved = await Navigator.push<bool>(
@@ -261,7 +286,7 @@ class _FoodsScreenState extends State<FoodsScreen> {
   void _submit(String _) {
     if (!widget.pickMode || _query.trim().isEmpty) return;
     if (_local.isNotEmpty) {
-      Navigator.pop(context, _local.first);
+      _pick(_local.first);
       return;
     }
     final online = _visibleOnline();
@@ -302,9 +327,7 @@ class _FoodsScreenState extends State<FoodsScreen> {
                               _loadLocal();
                             },
                           ),
-                          onTap: () => widget.pickMode
-                              ? Navigator.pop(context, f)
-                              : _editLocal(f),
+                          onTap: () => widget.pickMode ? _pick(f) : _editLocal(f),
                         );
 
   @override
@@ -314,8 +337,17 @@ class _FoodsScreenState extends State<FoodsScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.pickMode ? 'Choose a food' : 'Foods'),
+        title: Text(widget.pickMode
+            ? (widget.onPick != null && widget.meal != null
+                ? 'Add to ${widget.meal}'
+                : 'Choose a food')
+            : 'Foods'),
         actions: [
+          if (widget.onPick != null)
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(_added == 0 ? 'Done' : 'Done ($_added)'),
+            ),
           if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
             IconButton(
               icon: const Icon(Icons.qr_code_scanner),
@@ -339,6 +371,7 @@ class _FoodsScreenState extends State<FoodsScreen> {
           Padding(
             padding: const EdgeInsets.all(12),
             child: TextField(
+              controller: _search,
               autofocus: widget.pickMode,
               decoration: InputDecoration(
                 prefixIcon: const Icon(Icons.search),
@@ -376,12 +409,16 @@ class _FoodsScreenState extends State<FoodsScreen> {
             ),
           Expanded(
             child: nothing
-                ? Center(
-                    child: Text(_onlyFavs
-                        ? 'No favourites yet. Tap the star next to a food.'
+                ? EmptyState(
+                    icon: _onlyFavs ? Icons.star_border : Icons.search,
+                    title: _onlyFavs
+                        ? 'No favourites yet'
+                        : (_query.trim().length < 3 ? 'No foods yet' : 'No results'),
+                    hint: _onlyFavs
+                        ? 'Tap the star next to a food.'
                         : (_query.trim().length < 3
-                            ? 'No foods yet. Tap + or type to search online.'
-                            : 'No results.')))
+                            ? 'Tap + or type to search online.'
+                            : 'Try another word.'))
                 : ListView(
                     children: [
                       for (var i = 0; i < _local.length; i++) ...[

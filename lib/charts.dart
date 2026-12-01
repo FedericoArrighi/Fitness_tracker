@@ -108,7 +108,7 @@ class _BarPainter extends CustomPainter {
 
     // grid and y labels
     final grid = Paint()
-      ..color = gridColor
+      ..color = gridColor.withValues(alpha: 0.5)
       ..strokeWidth = 1;
     for (var i = 0; i <= 4; i++) {
       final y = top + h * (1 - i / 4);
@@ -127,8 +127,11 @@ class _BarPainter extends CustomPainter {
       final barH = h * v / maxV;
       final rect = Rect.fromLTWH(
           left + slot * i + (slot - bw) / 2, top + h - barH, bw, barH);
-      canvas.drawRect(
-          rect, Paint()..color = partial[i] ? partialColor : barColor);
+      final r = min(5.0, bw / 2);
+      canvas.drawRRect(
+          RRect.fromRectAndCorners(rect,
+              topLeft: Radius.circular(r), topRight: Radius.circular(r)),
+          Paint()..color = partial[i] ? partialColor : barColor);
     }
 
     // target line (dashed)
@@ -243,7 +246,7 @@ class _LinePainter extends CustomPainter {
     double yOf(double v) => top + h * (1 - (v - minY) / (maxY - minY));
 
     final grid = Paint()
-      ..color = gridColor
+      ..color = gridColor.withValues(alpha: 0.5)
       ..strokeWidth = 1;
     for (var i = 0; i <= 4; i++) {
       final y = top + h * (1 - i / 4);
@@ -263,12 +266,29 @@ class _LinePainter extends CustomPainter {
         path.lineTo(p.dx, p.dy);
       }
     }
+    // a soft area under the average line
+    if (days.length > 1) {
+      final area = Path.from(path)
+        ..lineTo(xOf(days.last), top + h)
+        ..lineTo(xOf(days.first), top + h)
+        ..close();
+      canvas.drawPath(
+          area,
+          Paint()
+            ..shader = LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [lineColor.withValues(alpha: 0.22), lineColor.withValues(alpha: 0.0)],
+            ).createShader(Rect.fromLTWH(left, top, w, h)));
+    }
     canvas.drawPath(
         path,
         Paint()
           ..color = lineColor
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 2.5);
+          ..strokeWidth = 2.5
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round);
 
     // raw entries
     final dot = Paint()..color = dotColor;

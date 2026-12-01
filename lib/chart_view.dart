@@ -801,7 +801,7 @@ class _ChartPainter extends CustomPainter {
 
     // grid and y labels
     final grid = Paint()
-      ..color = cs.outlineVariant
+      ..color = cs.outlineVariant.withValues(alpha: 0.5)
       ..strokeWidth = 1;
     for (var i = 0; i <= 4; i++) {
       final y = top + h * (1 - i / 4);
@@ -813,9 +813,11 @@ class _ChartPainter extends CustomPainter {
       _text(canvas, label, left - 6, y - 7, align: 'right');
     }
 
-    void polyline(List<double?> vs, Color color, double width, {bool dots = false}) {
+    void polyline(List<double?> vs, Color color, double width,
+        {bool dots = false, bool fill = false}) {
       final path = Path();
       var started = false;
+      var firstX = 0.0, lastX = 0.0;
       for (var i = 0; i < vs.length; i++) {
         final v = vs[i];
         if (v == null) continue;
@@ -823,9 +825,27 @@ class _ChartPainter extends CustomPainter {
         if (!started) {
           path.moveTo(p.dx, p.dy);
           started = true;
+          firstX = p.dx;
         } else {
           path.lineTo(p.dx, p.dy);
         }
+        lastX = p.dx;
+      }
+      // a soft area under the main line
+      if (fill && started && lastX > firstX) {
+        final area = Path.from(path)
+          ..lineTo(lastX, top + h)
+          ..lineTo(firstX, top + h)
+          ..close();
+        canvas.drawPath(
+          area,
+          Paint()
+            ..shader = LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [color.withValues(alpha: 0.22), color.withValues(alpha: 0.0)],
+            ).createShader(Rect.fromLTWH(left, top, w, h)),
+        );
       }
       canvas.drawPath(
         path,
@@ -833,27 +853,36 @@ class _ChartPainter extends CustomPainter {
           ..color = color
           ..style = PaintingStyle.stroke
           ..strokeWidth = width
+          ..strokeCap = StrokeCap.round
           ..strokeJoin = StrokeJoin.round,
       );
       if (dots) {
         final dot = Paint()..color = color;
+        final ring = Paint()..color = cs.surface;
         for (var i = 0; i < vs.length; i++) {
           final v = vs[i];
-          if (v != null) canvas.drawCircle(Offset(xOf(i), yOf(v)), 3, dot);
+          if (v == null) continue;
+          canvas.drawCircle(Offset(xOf(i), yOf(v)), 4.2, ring);
+          canvas.drawCircle(Offset(xOf(i), yOf(v)), 2.8, dot);
         }
       }
     }
 
     // the selected period
     if (isLine) {
-      polyline(values, cs.primary, 2.5, dots: n <= 120);
+      polyline(values, cs.primary, 2.5, dots: n <= 120, fill: true);
     } else {
       final bw = (slot * 0.72).clamp(1.0, 36.0).toDouble();
       for (var i = 0; i < n; i++) {
         final v = values[i];
         if (v == null) continue;
-        canvas.drawRect(
-          Rect.fromLTRB(xOf(i) - bw / 2, yOf(v), xOf(i) + bw / 2, top + h),
+        final r = math.min(5.0, bw / 2);
+        canvas.drawRRect(
+          RRect.fromRectAndCorners(
+            Rect.fromLTRB(xOf(i) - bw / 2, yOf(v), xOf(i) + bw / 2, top + h),
+            topLeft: Radius.circular(r),
+            topRight: Radius.circular(r),
+          ),
           Paint()..color = partial[i] ? cs.primary.withValues(alpha: 0.4) : cs.primary,
         );
       }

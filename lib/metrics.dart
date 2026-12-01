@@ -47,6 +47,36 @@ const weightMetrics = [
   MetricDef('act:body_fat', 'Body fat', '%', 'act', 'body_fat', line: true),
 ];
 
+/// A place of the body that is measured with a tape (circumference in cm).
+class BodySite {
+  final String key;
+  final String label;
+  const BodySite(this.key, this.label);
+}
+
+const bodySites = [
+  BodySite('neck', 'Neck'),
+  BodySite('shoulders', 'Shoulders'),
+  BodySite('chest', 'Chest'),
+  BodySite('waist', 'Waist'),
+  BodySite('hips', 'Hips'),
+  BodySite('arm_l', 'Upper arm, left'),
+  BodySite('arm_r', 'Upper arm, right'),
+  BodySite('forearm_l', 'Forearm, left'),
+  BodySite('forearm_r', 'Forearm, right'),
+  BodySite('thigh_l', 'Thigh, left'),
+  BodySite('thigh_r', 'Thigh, right'),
+  BodySite('calf_l', 'Calf, left'),
+  BodySite('calf_r', 'Calf, right'),
+];
+
+/// Body measurements are kept per day with the other daily numbers, under the
+/// key bm_<place>, so they are synced like them.
+final List<MetricDef> bodyMetrics = [
+  for (final s in bodySites)
+    MetricDef('bm:${s.key}', s.label, 'cm', 'act', 'bm_${s.key}', line: true),
+];
+
 const activityMetrics = [
   MetricDef('act:steps', 'Steps', 'steps', 'act', 'steps', additive: true),
   MetricDef('act:active_kcal', 'Active calories', 'kcal', 'act', 'active_kcal',

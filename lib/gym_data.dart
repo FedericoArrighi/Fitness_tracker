@@ -31,6 +31,13 @@ const builtinExercises = [
 
 String _w(double v) => rawNum((v * 10).round() / 10);
 
+/// Seconds as "1:30" (or "1:02:03" from an hour on).
+String formatSeconds(int s) {
+  final h = s ~/ 3600, m = (s % 3600) ~/ 60, sec = s % 60;
+  final ss = sec.toString().padLeft(2, '0');
+  return h > 0 ? '$h:${m.toString().padLeft(2, '0')}:$ss' : '$m:$ss';
+}
+
 /// sets, repetitions and volume of a list of exercises
 /// ([{name, sets: [{type, kg, reps}]}]); warm-up sets do not count.
 Map<String, double> strengthMetrics(List<Map<String, dynamic>> exs) {
@@ -77,7 +84,22 @@ String strengthNotes(List<Map<String, dynamic>> exs) {
       }
       final kg = (m['kg'] as num?)?.toDouble() ?? 0;
       final reps = (m['reps'] as num?)?.toDouble() ?? 0;
-      var label = kg > 0 ? '${_w(kg)}×${reps.round()}' : '${reps.round()} reps';
+      final assist = (m['assist'] as num?)?.toDouble() ?? 0;
+      final sec = (m['sec'] as num?)?.toDouble() ?? 0;
+      final km = (m['km'] as num?)?.toDouble() ?? 0;
+      String label;
+      if (reps > 0) {
+        label = kg > 0
+            ? '${_w(kg)}×${reps.round()}'
+            : (assist > 0 ? '−${_w(assist)}×${reps.round()}' : '${reps.round()} reps');
+      } else {
+        final parts = [
+          if (kg > 0) '${_w(kg)} kg',
+          if (km > 0) '${_w(km)} km',
+          if (sec > 0) formatSeconds(sec.round()),
+        ];
+        label = parts.isEmpty ? 'set' : parts.join(' ');
+      }
       final rpe = (m['rpe'] as num?)?.toDouble();
       if (rpe != null && rpe > 0) label += ' @${_w(rpe)}';
       if (type == 'failure') label += ' (F)';

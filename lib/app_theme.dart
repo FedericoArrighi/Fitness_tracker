@@ -63,13 +63,86 @@ class AppTheme {
   static Color get seed =>
       palettes.firstWhere((p) => p.id == palette.value, orElse: () => palettes.first).seed;
 
-  static ThemeData light() => ThemeData(
+  /// The roundness of cards (use it for anything that sits on a card).
+  static const double cardRadius = 20;
+
+  static ThemeData light() => _dress(_baseLight());
+
+  static ThemeData dark() => _dress(_baseDark());
+
+  /// The same shapes, spacing and transitions for every screen.
+  static ThemeData _dress(ThemeData t) {
+    final cs = t.colorScheme;
+    final tt = t.textTheme;
+    final round12 = RoundedRectangleBorder(borderRadius: BorderRadius.circular(12));
+    return t.copyWith(
+      // cards: one roundness, a soft outline instead of shadows
+      cardTheme: CardThemeData(
+        elevation: 0,
+        color: cs.surfaceContainer,
+        margin: const EdgeInsets.symmetric(vertical: 6),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(cardRadius),
+          side: BorderSide(color: cs.outlineVariant.withValues(alpha: 0.45)),
+        ),
+      ),
+      // screens fade and slide a little instead of zooming
+      pageTransitionsTheme: const PageTransitionsTheme(builders: {
+        TargetPlatform.android: FadeForwardsPageTransitionsBuilder(),
+        TargetPlatform.windows: FadeForwardsPageTransitionsBuilder(),
+        TargetPlatform.linux: FadeForwardsPageTransitionsBuilder(),
+      }),
+      appBarTheme: t.appBarTheme.copyWith(centerTitle: false, scrolledUnderElevation: 0),
+      dialogTheme: DialogThemeData(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      ),
+      bottomSheetTheme: const BottomSheetThemeData(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+      ),
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      ),
+      floatingActionButtonTheme: FloatingActionButtonThemeData(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      ),
+      dividerTheme: DividerThemeData(
+        space: 1,
+        thickness: 1,
+        color: cs.outlineVariant.withValues(alpha: 0.6),
+      ),
+      listTileTheme: const ListTileThemeData(contentPadding: EdgeInsets.symmetric(horizontal: 16)),
+      chipTheme: t.chipTheme.copyWith(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(shape: round12, minimumSize: const Size(0, 44)),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(shape: round12, minimumSize: const Size(0, 44)),
+      ),
+      // one scale for text: big numbers heavy, titles medium, small print calm
+      textTheme: tt.copyWith(
+        headlineMedium: tt.headlineMedium?.copyWith(fontWeight: FontWeight.w800, letterSpacing: -0.5),
+        headlineSmall: tt.headlineSmall?.copyWith(fontWeight: FontWeight.w700, letterSpacing: -0.3),
+        titleLarge: tt.titleLarge?.copyWith(fontWeight: FontWeight.w700, letterSpacing: -0.2),
+        titleMedium: tt.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+        titleSmall: tt.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+        bodyMedium: tt.bodyMedium?.copyWith(height: 1.35),
+        labelLarge: tt.labelLarge?.copyWith(fontWeight: FontWeight.w600),
+      ),
+    );
+  }
+
+  static ThemeData _baseLight() => ThemeData(
         useMaterial3: true,
         colorSchemeSeed: seed,
         brightness: Brightness.light,
       );
 
-  static ThemeData dark() {
+  static ThemeData _baseDark() {
     if (!pureBlack.value) {
       return ThemeData(
         useMaterial3: true,

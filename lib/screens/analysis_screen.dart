@@ -358,9 +358,10 @@ class _LiftsTabState extends State<_LiftsTab> {
                   onChanged: (v) => setState(() => _sort = v ?? 'sessions'),
                 ),
                 if (sums.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.all(8),
-                    child: Text('No exercises yet. Import your Hevy workouts first.'),
+                  const EmptyState(
+                    icon: Icons.show_chart,
+                    title: 'No exercises yet',
+                    hint: 'Log a gym workout or import your Hevy workouts first.',
                   ),
                 for (final s in sums.take(60))
                   ListTile(

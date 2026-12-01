@@ -1,6 +1,9 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
+import '../app_nav.dart';
 import '../app_theme.dart';
 import '../chart_view.dart';
+import '../desktop_integration.dart';
 import '../metrics.dart';
 import '../widgets.dart';
 import 'activity_view.dart';
@@ -8,6 +11,8 @@ import 'backup_panel.dart';
 import 'calendar_view.dart';
 import 'review_view.dart';
 import 'sync_screen.dart';
+import 'body_panel.dart';
+import 'photos_panel.dart';
 import 'weight_panel.dart';
 
 /// Personal and fitness information: calendar with the details of each day,
@@ -22,7 +27,7 @@ class MeHome extends StatefulWidget {
 class _MeHomeState extends State<MeHome> {
   int _v = 0; // goes up when data changed, so the charts reload
   // chart settings are kept here, so they survive switching tabs
-  ChartConfig? _weightCfg, _activityCfg;
+  ChartConfig? _weightCfg, _bodyCfg, _activityCfg;
 
   void _bump() => setState(() => _v++);
 
@@ -30,7 +35,8 @@ class _MeHomeState extends State<MeHome> {
   Widget build(BuildContext context) {
     return SectionTabs(
       title: 'Me',
-      tabs: const ['Calendar', 'Review', 'Weight', 'Sleep and activity', 'Data'],
+      jumpTo: AppNav.meTab,
+      tabs: const ['Calendar', 'Review', 'Weight', 'Body', 'Sleep and activity', 'Data'],
       pages: [
         (_) => const CalendarView(),
         (_) => const ReviewView(),
@@ -46,6 +52,21 @@ class _MeHomeState extends State<MeHome> {
                   onConfigChanged: (c) => _weightCfg = c,
                 ),
                 WeightPanel(onChanged: _bump),
+              ],
+            ),
+        (_) => ListView(
+              padding: const EdgeInsets.all(12),
+              children: [
+                MetricChart(
+                  metrics: bodyMetrics,
+                  initialMetric: 'bm:waist',
+                  initialDays: 365,
+                  reloadToken: _v,
+                  config: _bodyCfg,
+                  onConfigChanged: (c) => _bodyCfg = c,
+                ),
+                BodyPanel(onChanged: _bump),
+                PhotosPanel(reloadToken: _v),
               ],
             ),
         (_) => ListView(
@@ -169,6 +190,19 @@ class _AppearanceCardState extends State<_AppearanceCard> {
                 setState(() {});
               },
             ),
+            if (Platform.isWindows && DesktopIntegration.available)
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Keep running in the tray when closing'),
+                subtitle: const Text(
+                    'The close button hides the window. Open it again from the '
+                    'hidden icons next to the clock; Quit is in the icon menu'),
+                value: DesktopIntegration.minimizeToTray,
+                onChanged: (v) async {
+                  await DesktopIntegration.setMinimizeToTray(v);
+                  setState(() {});
+                },
+              ),
           ],
         ),
       ),

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../app_nav.dart';
 import '../chart_view.dart';
 import '../db.dart';
 import '../metrics.dart';
@@ -30,6 +31,32 @@ class _NutritionHomeState extends State<NutritionHome> {
   final List<int> _keys = List.filled(5, 0);
   int _stamp = AppDb.stamp;
   ChartConfig? _intakeCfg;
+
+  @override
+  void initState() {
+    super.initState();
+    final p = AppNav.nutritionTab.value;
+    if (p != null && p >= 0 && p < _labels.length) {
+      _i = p;
+      _built.add(p);
+      AppNav.nutritionTab.value = null;
+    }
+    AppNav.nutritionTab.addListener(_onJump);
+  }
+
+  @override
+  void dispose() {
+    AppNav.nutritionTab.removeListener(_onJump);
+    super.dispose();
+  }
+
+  /// Another part of the app (Today screen) asks for one of the chips.
+  void _onJump() {
+    final p = AppNav.nutritionTab.value;
+    if (p == null || p < 0 || p >= _labels.length) return;
+    AppNav.nutritionTab.value = null;
+    _select(p);
+  }
 
   void _select(int i) {
     if (i == _i) return;
