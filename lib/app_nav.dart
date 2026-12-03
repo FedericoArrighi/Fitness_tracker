@@ -13,6 +13,9 @@ class AppNav {
   /// Set by the home screen while it exists: switches to a part.
   static void Function(int)? select;
 
+  /// Set by the home screen while it exists: opens the search box (Ctrl+K).
+  static VoidCallback? search;
+
   /// Lets the side menu close the screens that are open on top of the home screen.
   static final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 

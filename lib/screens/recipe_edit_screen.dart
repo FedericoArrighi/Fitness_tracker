@@ -64,6 +64,57 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
   void _snack(String msg) =>
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
 
+  /// "150 g | 248 kcal" and below it the protein, carbs and fat of this
+  /// amount of the ingredient ("?" = the food has no value for it).
+  String _ingredientLine(RecipeIngredient i) {
+    String one(String key, String label) {
+      final v = i.food.values[key];
+      return v == null ? '$label ?' : '$label ${fmt(v * i.grams / 100)} g';
+    }
+
+    final k = i.food.values['calories'];
+    return '${fmt(i.grams)} g   |   ${k == null ? '?' : fmt(k * i.grams / 100)} kcal\n'
+        '${one('protein', 'P')}   ${one('carbs', 'C')}   ${one('fat', 'F')}';
+  }
+
+  String _macros(Map<String, double> m) {
+    String v(String key) => m[key] == null ? '?' : fmt(m[key]!);
+    return '${v('calories')} kcal   P ${v('protein')}   C ${v('carbs')}   F ${v('fat')}';
+  }
+
+  /// The macros of the whole recipe, of one serving and of 100 g.
+  Widget _summaryCard(Recipe d) {
+    final cs = Theme.of(context).colorScheme;
+    Widget row(String label, Map<String, double> m) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 3),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                  width: 92,
+                  child: Text(label, style: const TextStyle(fontWeight: FontWeight.w600))),
+              Expanded(child: Text(_macros(m))),
+            ],
+          ),
+        );
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            row('Whole recipe', d.totals()),
+            if (d.servings > 0) row('Per serving', d.perServing()),
+            if (d.totalGrams > 0) row('Per 100 g', d.per100g()),
+            const SizedBox(height: 4),
+            Text('Protein, carbs and fat in grams. A ? means an ingredient has no value for it.',
+                style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant)),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _addIngredient() async {
     final food = await Navigator.push<Food>(
       context,
@@ -99,7 +150,6 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
   @override
   Widget build(BuildContext context) {
     final d = _draft();
-    final kcal = d.servings > 0 ? d.perServing()['calories'] : null;
     final title = Theme.of(context).textTheme.titleMedium;
 
     return Scaffold(
@@ -142,8 +192,9 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
           for (var i = 0; i < _ings.length; i++)
             ListTile(
               contentPadding: EdgeInsets.zero,
+              isThreeLine: true,
               title: Text(_ings[i].food.name),
-              subtitle: Text('${fmt(_ings[i].grams)} g'),
+              subtitle: Text(_ingredientLine(_ings[i])),
               onTap: () => _editGrams(i),
               trailing: IconButton(
                 icon: const Icon(Icons.close),
@@ -159,10 +210,7 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
               label: const Text('Add ingredient'),
             ),
           ),
-          if (_ings.isNotEmpty)
-            Text(kcal == null
-                ? 'Per serving: calories unknown (an ingredient has no calorie value).'
-                : 'Per serving: ${fmt(kcal)} kcal'),
+          if (_ings.isNotEmpty) _summaryCard(d),
           const SizedBox(height: 16),
           TextField(
             controller: _steps,

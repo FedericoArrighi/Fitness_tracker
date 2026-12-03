@@ -1,13 +1,16 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../db.dart';
+import '../analysis.dart' show beatsPerKm, compareRank, efficiency, hrDrift, similarByDistance;
 import '../chart_tip.dart';
+import '../workout_card.dart';
 import '../exercise_setup.dart';
 import '../fitness.dart';
 import '../nutrients.dart';
 import '../routines.dart';
 import '../workout_summary.dart';
 import '../widgets.dart';
+import 'compare_screen.dart';
 import 'gym_workout_screen.dart';
 import '../workout_format.dart';
 import '../workout_types.dart';
@@ -206,6 +209,93 @@ class _WorkoutDetailScreenState extends State<WorkoutDetailScreen> {
             onPressed: _editRpe, child: Text(rpe == null ? 'Add' : 'Change')),
       ),
     );
+  }
+
+  Set<String> _liftNamesOf(Workout w) {
+    final out = <String>{};
+    for (final ex in w.exercises) {
+      final n = (ex['name'] ?? '').toString().toLowerCase();
+      if (n.isNotEmpty) out.add(n);
+    }
+    return out;
+  }
+
+  Future<void> _openCompare(List<String> ids, {bool pick = false}) async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => CompareScreen(ids: ids, pickOnOpen: pick)),
+    );
+  }
+
+  /// Suggests workouts that are similar to this one (about the same distance
+  /// for runs, walks, hikes and rides; mostly the same lifts for the gym) and
+  /// opens a comparison with one tap. You can also choose any workouts yourself.
+  List<Widget> _compareSection(Workout w, Cat cat) {
+    final isDist = cat == Cat.run || cat == Cat.walk || cat == Cat.hike || cat == Cat.cycle;
+    if (!isDist && cat != Cat.strength) return const [];
+    final all = AppDb.instance.loadAllWorkouts();
+    final found = <Workout>[];
+    final notes = <String, String>{};
+    if (isDist) {
+      final km = (w.distanceM ?? 0) / 1000;
+      if (km <= 0) return const [];
+      // within 20 % of the distance; close distance and recent ones come first
+      final list = similarByDistance(all, cat, km, 0.20)
+          .where((o) => o.id != w.id && !o.deleted)
+          .toList()
+        ..sort((a, b) => compareRank(((a.distanceM! / 1000) - km).abs() / km, a, w)
+            .compareTo(compareRank(((b.distanceM! / 1000) - km).abs() / km, b, w)));
+      for (final o in list.take(3)) {
+        found.add(o);
+        final d = o.distanceM! / 1000 - km;
+        notes[o.id] = '${d >= 0 ? '+' : '-'}${d.abs().toStringAsFixed(2)} km compared with this one';
+      }
+    } else {
+      final mine = _liftNamesOf(w);
+      if (mine.length < 2) return const [];
+      final scored = <MapEntry<Workout, double>>[];
+      for (final o in all) {
+        if (o.id == w.id || o.deleted || categoryOf(o.type) != Cat.strength) continue;
+        final theirs = _liftNamesOf(o);
+        final shared = mine.intersection(theirs).length;
+        final union = mine.union(theirs).length;
+        if (shared < 2 || union == 0) continue;
+        final score = shared / union;
+        if (score >= 0.3) scored.add(MapEntry(o, score));
+      }
+      // many lifts in common and recent ones first
+      scored.sort((a, b) => compareRank(1 - a.value, a.key, w, diffWeight: 2)
+          .compareTo(compareRank(1 - b.value, b.key, w, diffWeight: 2)));
+      for (final e in scored.take(3)) {
+        found.add(e.key);
+        notes[e.key.id] = '${(e.value * 100).round()} % of the lifts in common';
+      }
+    }
+    return [
+      const SizedBox(height: 20),
+      Text('Compare', style: Theme.of(context).textTheme.titleMedium),
+      Card(
+        child: Column(
+          children: [
+            for (final o in found)
+              ListTile(
+                leading: const Icon(Icons.compare_arrows),
+                title: Text(summaryLine(o), maxLines: 2, overflow: TextOverflow.ellipsis),
+                subtitle: Text(notes[o.id] ?? ''),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => _openCompare([w.id, o.id]),
+              ),
+            ListTile(
+              leading: const Icon(Icons.playlist_add_check),
+              title: Text(found.isEmpty
+                  ? 'No similar workout found. Choose workouts to compare'
+                  : 'Choose other workouts to compare'),
+              onTap: () => _openCompare([w.id], pick: true),
+            ),
+          ],
+        ),
+      ),
+    ];
   }
 
   /// Laps with pace, heart rate, cadence and power, and a small chart.
@@ -435,6 +525,15 @@ class _WorkoutDetailScreenState extends State<WorkoutDetailScreen> {
     if (w.activeKcal != null) tiles.add(MapEntry('Calories', '${fmt(w.activeKcal!)} kcal'));
     final avgHr = w.metrics['avg_hr'];
     if (avgHr != null) tiles.add(MapEntry('Avg heart rate', '${avgHr.round()} bpm'));
+    // how far each heartbeat takes you (and the same thing as beats per km)
+    if (cat == Cat.run || cat == Cat.walk || cat == Cat.hike || cat == Cat.cycle) {
+      final eff = efficiency(w);
+      final bpk = beatsPerKm(w);
+      if (eff != null) tiles.add(MapEntry('Efficiency', '${eff.toStringAsFixed(2)} m / beat'));
+      if (bpk != null) tiles.add(MapEntry('Heartbeats per km', '${bpk.round()}'));
+      final drift = hrDrift(w);
+      if (drift != null) tiles.add(MapEntry('Heart rate drift', '${drift.toStringAsFixed(1)} %'));
+    }
     final rpeV = w.metrics['rpe'];
     if (rpeV != null) {
       tiles.add(MapEntry(cat == Cat.strength ? 'Average RPE' : 'RPE', rawNum((rpeV * 10).round() / 10)));
@@ -452,6 +551,11 @@ class _WorkoutDetailScreenState extends State<WorkoutDetailScreen> {
       appBar: AppBar(
         title: Text(workoutTitle(w)),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.image_outlined),
+            tooltip: 'Image card',
+            onPressed: () => showWorkoutCard(context, w),
+          ),
           if (cat == Cat.strength && w.exercises.isNotEmpty)
             IconButton(
               icon: const Icon(Icons.insights),
@@ -527,6 +631,7 @@ class _WorkoutDetailScreenState extends State<WorkoutDetailScreen> {
             const SizedBox(height: 12),
             _effortCard(w),
           ],
+          ..._compareSection(w, cat),
           if (w.splits.length > 1) ...[
             const SizedBox(height: 20),
             Text('Laps', style: title),

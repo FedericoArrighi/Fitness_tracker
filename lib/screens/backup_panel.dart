@@ -167,6 +167,66 @@ class _BackupPanelState extends State<BackupPanel> {
     await _afterSchedule(err);
   }
 
+  /// Where a second copy of every backup goes (desktop only).
+  Future<void> _setExtraFolder() async {
+    final ctl = TextEditingController(text: BackupService.extraFolder);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Second backup folder'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+                'Every backup is also copied to this folder, for example on OneDrive, '
+                'a USB drive or a network drive. Paste the folder path.',
+                style: TextStyle(fontSize: 12)),
+            const SizedBox(height: 10),
+            TextField(
+              controller: ctl,
+              autofocus: true,
+              decoration: const InputDecoration(
+                labelText: 'Folder',
+                hintText: r'D:\Backups\MacroTracker',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Save')),
+        ],
+      ),
+    );
+    final path = ctl.text.trim();
+    Future.delayed(const Duration(seconds: 1), ctl.dispose);
+    if (ok != true || !mounted) return;
+    BackupService.setExtraFolder(path);
+    if (path.isEmpty) {
+      setState(() => _status = 'The second folder was removed.');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _status = 'Making a backup into both folders...';
+    });
+    try {
+      await BackupService.backupNow();
+      final err = BackupService.extraError;
+      if (mounted) {
+        setState(() => _status = err.isEmpty
+            ? 'Done. The backup is in both folders.'
+            : 'The second folder does not work: $err');
+      }
+    } catch (e) {
+      if (mounted) setState(() => _status = 'The backup failed: $e');
+    }
+    if (mounted) setState(() => _busy = false);
+    _load();
+  }
+
   Future<void> _delete(BackupFile b) async {
     BackupService.delete(b);
     _load();
@@ -191,6 +251,23 @@ class _BackupPanelState extends State<BackupPanel> {
                   setState(() {});
                 },
                 child: const Text('Cancel'),
+              ),
+            ),
+          ),
+        if (_desktop)
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.folder_copy_outlined),
+              title: const Text('Second backup folder'),
+              subtitle: Text(BackupService.extraFolder.isEmpty
+                  ? 'Not set. A copy on another drive protects you if this computer fails.'
+                  : BackupService.extraFolder +
+                      (BackupService.extraError.isEmpty
+                          ? ''
+                          : '\nProblem: ${BackupService.extraError}')),
+              trailing: TextButton(
+                onPressed: _busy ? null : _setExtraFolder,
+                child: Text(BackupService.extraFolder.isEmpty ? 'Set' : 'Change'),
               ),
             ),
           ),

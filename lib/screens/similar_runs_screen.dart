@@ -6,6 +6,7 @@ import '../scatter_chart.dart';
 import '../widgets.dart';
 import '../workout_format.dart';
 import '../workout_types.dart';
+import 'compare_screen.dart';
 import 'workout_detail_screen.dart';
 
 /// Compare workouts over about the same distance: pace or speed, heart rate,
@@ -62,8 +63,8 @@ class _SimilarRunsScreenState extends State<SimilarRunsScreen> {
 
   List<String> _metricKeys(List<Workout> ms) {
     final order = _cat == Cat.cycle
-        ? ['speed', 'time', 'hr', 'eff', 'power', 'elev', 'maxhr']
-        : ['pace', 'time', 'hr', 'eff', 'cadence', 'elev', 'maxhr'];
+        ? ['speed', 'time', 'hr', 'eff', 'bpk', 'power', 'elev', 'maxhr']
+        : ['pace', 'time', 'hr', 'eff', 'bpk', 'cadence', 'elev', 'maxhr'];
     return [for (final k in order) if (ms.any((w) => runMetric(k, w) != null)) k];
   }
 
@@ -114,7 +115,7 @@ class _SimilarRunsScreenState extends State<SimilarRunsScreen> {
   }
 
   String _unitOf(String m) =>
-      const {'speed': 'km/h', 'hr': 'bpm', 'maxhr': 'bpm', 'eff': 'm/beat', 'cadence': 'spm', 'power': 'W', 'elev': 'm'}[m] ?? '';
+      const {'speed': 'km/h', 'hr': 'bpm', 'maxhr': 'bpm', 'eff': 'm/beat', 'bpk': 'beats/km', 'cadence': 'spm', 'power': 'W', 'elev': 'm'}[m] ?? '';
 
   // a difference, as text
   String _delta(String key, double? a, double? b) {
@@ -417,8 +418,8 @@ class _SimilarRunsScreenState extends State<SimilarRunsScreen> {
     final a = AppDb.instance.loadWorkout(found[0].id) ?? found[0];
     final b = AppDb.instance.loadWorkout(found[1].id) ?? found[1];
     final order = _cat == Cat.cycle
-        ? ['time', 'speed', 'hr', 'maxhr', 'eff', 'power', 'elev']
-        : ['time', 'pace', 'hr', 'maxhr', 'eff', 'cadence', 'power', 'elev'];
+        ? ['time', 'speed', 'hr', 'maxhr', 'eff', 'bpk', 'power', 'elev']
+        : ['time', 'pace', 'hr', 'maxhr', 'eff', 'bpk', 'cadence', 'power', 'elev'];
     final rows = <TableRow>[
       TableRow(children: [
         const SizedBox.shrink(),
@@ -459,6 +460,17 @@ class _SimilarRunsScreenState extends State<SimilarRunsScreen> {
                 3: FlexColumnWidth(1.4),
               },
               children: rows,
+            ),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => CompareScreen(ids: [a.id, b.id])),
+                ),
+                icon: const Icon(Icons.compare_arrows),
+                label: const Text('Open full comparison'),
+              ),
             ),
             if (a.hr.length > 1 && b.hr.length > 1) ...[
               const SizedBox(height: 12),

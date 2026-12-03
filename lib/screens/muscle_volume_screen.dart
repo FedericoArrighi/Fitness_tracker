@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../db.dart';
+import '../muscle_map.dart';
 import '../muscles.dart';
 
 DateTime _monday(DateTime d) => DateTime(d.year, d.month, d.day - (d.weekday - 1));
@@ -264,6 +265,16 @@ class _MuscleVolumeScreenState extends State<MuscleVolumeScreen> {
                   if (!anyData)
                     const Text('No gym sets in this period.')
                   else ...[
+                    MuscleBodyMap(
+                      sets: {for (final m in muscleGroups) m: period.sets[m]! / _weeks},
+                      onTap: (m) => _detail(m, period),
+                    ),
+                    const Padding(
+                      padding: EdgeInsets.only(top: 2, bottom: 12),
+                      child: Text(
+                          'Colour = average hard sets per week; the darkest is 20 or more.',
+                          style: TextStyle(fontSize: 11)),
+                    ),
                     Row(
                       children: const [
                         SizedBox(width: 96),

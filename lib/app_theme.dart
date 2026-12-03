@@ -73,7 +73,8 @@ class AppTheme {
   /// The same shapes, spacing and transitions for every screen.
   static ThemeData _dress(ThemeData t) {
     final cs = t.colorScheme;
-    final tt = t.textTheme;
+    // the Inter typeface that comes with the app (see pubspec.yaml)
+    final tt = t.textTheme.apply(fontFamily: 'Inter');
     final round12 = RoundedRectangleBorder(borderRadius: BorderRadius.circular(12));
     return t.copyWith(
       // cards: one roundness, a soft outline instead of shadows

@@ -1,6 +1,9 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import '../db.dart';
 import '../nutrients.dart';
+import '../backup_service.dart';
+import '../monthly_report.dart';
 import '../widgets.dart' show SoftBar;
 import '../workout_format.dart';
 import '../workout_types.dart';
@@ -53,6 +56,37 @@ class _CalendarViewState extends State<CalendarView> {
         (_workouts[w.day] ??= []).add(w);
       }
     }
+  }
+
+  /// Makes the PDF report of the month on show.
+  Future<void> _report() async {
+    final m = _month;
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.showSnackBar(const SnackBar(content: Text('Making the report...')));
+    String? path;
+    String? error;
+    try {
+      path = await makeMonthlyReport(m.year, m.month);
+    } catch (e) {
+      error = '$e';
+    }
+    if (!mounted) return;
+    messenger.hideCurrentSnackBar();
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(error == null ? 'Report ready' : 'The report failed'),
+        content: SelectableText(error ?? path!, style: const TextStyle(fontSize: 12)),
+        actions: [
+          if (path != null && (Platform.isWindows || Platform.isMacOS || Platform.isLinux))
+            TextButton(
+              onPressed: () => BackupService.openFile(path!),
+              child: const Text('Open'),
+            ),
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close')),
+        ],
+      ),
+    );
   }
 
   void _shift(int months) {
@@ -198,6 +232,11 @@ class _CalendarViewState extends State<CalendarView> {
                 });
               },
               child: const Text('Today'),
+            ),
+            IconButton(
+              icon: const Icon(Icons.picture_as_pdf_outlined),
+              tooltip: 'Monthly report as PDF',
+              onPressed: _report,
             ),
           ],
         ),
@@ -426,6 +465,13 @@ class _DayDetailScreenState extends State<DayDetailScreen> {
       appBar: AppBar(
         title: Text('${_weekdayLong[_d.weekday - 1]} ${_d.day}.${_d.month}.${_d.year}'),
         actions: [
+          IconButton(
+              icon: const Icon(Icons.today),
+              tooltip: 'Go to today',
+              onPressed: () {
+                final n = DateTime.now();
+                setState(() => _d = DateTime(n.year, n.month, n.day));
+              }),
           IconButton(
               icon: const Icon(Icons.chevron_left),
               tooltip: 'Day before',

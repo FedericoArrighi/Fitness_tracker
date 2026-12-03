@@ -66,6 +66,16 @@ List<Workout> similarByDistance(List<Workout> all, Cat cat, double km, double to
   return out;
 }
 
+/// How good a workout [a] is as a partner for comparing with [b] (lower =
+/// better). [diff] is how different they are (0.1 = 10 % in distance, or the
+/// share of lifts that differ); every [diffWeight] x 1.0 of difference costs as
+/// much as 90 days between the two workouts, so near-equal workouts win, but
+/// newer ones are preferred among similar ones.
+double compareRank(double diff, Workout a, Workout b, {double diffWeight = 5}) {
+  final days = (a.startMs - b.startMs).abs() / 86400000;
+  return diff * diffWeight + days / 90;
+}
+
 /// Meters per heartbeat: how far you get with each beat. Higher = fitter.
 double? efficiency(Workout w) {
   final hr = w.metrics['avg_hr'];
@@ -76,6 +86,58 @@ double? efficiency(Workout w) {
   return d / (secs / 60) / hr;
 }
 
+/// Heartbeats needed for one kilometre (average heart rate x minutes per
+/// kilometre). Lower = fitter. It is the same information as meters per
+/// heartbeat, from the other side.
+double? beatsPerKm(Workout w) {
+  final hr = w.metrics['avg_hr'];
+  final d = w.distanceM;
+  if (hr == null || hr <= 0 || d == null || d <= 0) return null;
+  final secs = w.metrics['moving_s'] ?? w.minutes * 60;
+  if (secs <= 0) return null;
+  return hr * (secs / 60) / (d / 1000);
+}
+
+/// How much the heart rate climbs for the same effort during a run: the
+/// metres per heartbeat of the second half compared with the first half, in
+/// percent. Positive = the heart works harder for the same speed; under about
+/// 5 % is a steady aerobic run. Needs laps with heart rate and 20 minutes.
+double? hrDrift(Workout w) {
+  final laps = <List<double>>[]; // [seconds, metres, bpm]
+  for (final l in w.splits) {
+    final d = (l['d'] as num?)?.toDouble();
+    final s = (l['s'] as num?)?.toDouble();
+    final hr = (l['hr'] as num?)?.toDouble();
+    if (d == null || s == null || hr == null || d <= 0 || s <= 0 || hr <= 0) continue;
+    laps.add([s, d, hr]);
+  }
+  if (laps.length < 4) return null;
+  var total = 0.0;
+  for (final l in laps) {
+    total += l[0];
+  }
+  if (total < 20 * 60) return null;
+  double perBeat(List<List<double>> ls) {
+    var meters = 0.0, beats = 0.0;
+    for (final l in ls) {
+      meters += l[1];
+      beats += l[2] * l[0] / 60;
+    }
+    return beats <= 0 ? 0 : meters / beats;
+  }
+
+  final first = <List<double>>[], second = <List<double>>[];
+  var acc = 0.0;
+  for (final l in laps) {
+    (acc < total / 2 ? first : second).add(l);
+    acc += l[0];
+  }
+  if (first.isEmpty || second.isEmpty) return null;
+  final a = perBeat(first), b = perBeat(second);
+  if (a <= 0 || b <= 0) return null;
+  return (a - b) / a * 100;
+}
+
 const runMetricLabels = <String, String>{
   'pace': 'Pace',
   'speed': 'Speed',
@@ -83,6 +145,8 @@ const runMetricLabels = <String, String>{
   'hr': 'Average heart rate',
   'maxhr': 'Maximum heart rate',
   'eff': 'Efficiency (m per heartbeat)',
+  'bpk': 'Heartbeats per km',
+  'drift': 'Heart rate drift (%)',
   'cadence': 'Cadence',
   'power': 'Power',
   'elev': 'Elevation gain',
@@ -102,6 +166,10 @@ double? runMetric(String key, Workout w) {
       return w.metrics['max_hr'];
     case 'eff':
       return efficiency(w);
+    case 'bpk':
+      return beatsPerKm(w);
+    case 'drift':
+      return hrDrift(w);
     case 'cadence':
       return w.metrics['cadence_avg'];
     case 'power':
@@ -126,6 +194,10 @@ String runMetricText(String key, double v) {
       return '${v.round()} bpm';
     case 'eff':
       return '${v.toStringAsFixed(2)} m/beat';
+    case 'bpk':
+      return '${v.round()} beats/km';
+    case 'drift':
+      return '${v.toStringAsFixed(1)} %';
     case 'cadence':
       return '${v.round()} spm';
     case 'power':
@@ -152,7 +224,7 @@ String runMetricAxis(String key, double v) {
 }
 
 /// For these, lower is better (so the best value is the lowest).
-bool lowerIsBetter(String key) => key == 'pace' || key == 'time';
+bool lowerIsBetter(String key) => key == 'pace' || key == 'time' || key == 'bpk' || key == 'drift';
 
 /// For these, higher is better. Heart rate has no "better" direction here.
 bool higherIsBetter(String key) => key == 'speed' || key == 'eff' || key == 'power';

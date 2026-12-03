@@ -4,6 +4,7 @@ import '../widgets.dart';
 import 'exercise_progress_screen.dart';
 import 'fitness_view.dart';
 import 'training_view.dart';
+import 'records_screen.dart';
 import 'weekly_volume_screen.dart';
 import 'workouts_screen.dart';
 
@@ -21,7 +22,7 @@ class TrainingHome extends StatelessWidget {
       pages: [
         (_) => ListView(
               padding: const EdgeInsets.all(12),
-              children: const [WeeklyVolumeCard(), TrainingView()],
+              children: const [WeeklyVolumeCard(), PersonalBestsTile(), TrainingView()],
             ),
         (_) => const WorkoutsScreen(embedded: true),
         (_) => const ExerciseListScreen(embedded: true),

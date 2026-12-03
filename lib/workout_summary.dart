@@ -3,6 +3,7 @@ import 'db.dart';
 import 'gym_data.dart';
 import 'muscles.dart';
 import 'nutrients.dart';
+import 'workout_card.dart';
 import 'workout_types.dart';
 
 String _kgText(double kg) => rawNum((kg * 10).round() / 10);
@@ -36,6 +37,9 @@ String _exerciseLine(Map<String, dynamic> ex) {
   }
   return '$n ${n == 1 ? 'set' : 'sets'}$best';
 }
+
+/// "4 sets, best 80 kg x 8" for one exercise map (used by the workout card).
+String exerciseSummaryLine(Map<String, dynamic> ex) => _exerciseLine(ex);
 
 Widget _stat(BuildContext context, String value, String label) {
   return Container(
@@ -162,6 +166,10 @@ Future<void> showWorkoutSummary(
         ),
       ),
       actions: [
+        TextButton(
+          onPressed: () => showWorkoutCard(context, w, records: records),
+          child: const Text('Image card'),
+        ),
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('OK')),
       ],
     ),

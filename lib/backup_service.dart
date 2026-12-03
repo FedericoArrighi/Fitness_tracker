@@ -61,7 +61,44 @@ class BackupService {
         db.close();
       }
     });
+    await _copyToExtra(target);
     return target;
+  }
+
+  /// A second folder (for example on OneDrive, a USB drive or a network drive)
+  /// that gets a copy of every backup. Empty = none. Desktop only.
+  static String get extraFolder => AppDb.instance.getSetting('backup_extra_dir') ?? '';
+
+  static void setExtraFolder(String path) =>
+      AppDb.instance.setSetting('backup_extra_dir', path.trim());
+
+  /// What went wrong with the last copy to the second folder ('' = nothing).
+  static String extraError = '';
+
+  static Future<void> _copyToExtra(String file) async {
+    final dir = extraFolder;
+    if (dir.isEmpty) {
+      extraError = '';
+      return;
+    }
+    try {
+      final d = Directory(dir);
+      if (!d.existsSync()) d.createSync(recursive: true);
+      File(file).copySync(p.join(dir, p.basename(file)));
+      // keep the 14 newest automatic copies there
+      final autos = <File>[
+        for (final e in d.listSync())
+          if (e is File && p.basename(e.path).startsWith('auto_') && e.path.endsWith('.db')) e
+      ]..sort((a, b) => b.statSync().modified.compareTo(a.statSync().modified));
+      for (final old in autos.skip(14)) {
+        try {
+          old.deleteSync();
+        } catch (_) {}
+      }
+      extraError = '';
+    } catch (e) {
+      extraError = '$e';
+    }
   }
 
   /// One automatic copy per day; the 7 newest are kept.
@@ -102,6 +139,9 @@ class BackupService {
       File(b.path).deleteSync();
     } catch (_) {}
   }
+
+  /// Opens a file with its program (desktop only).
+  static Future<void> openFile(String path) => openFolder(path);
 
   /// Opens a folder in the file manager (desktop only).
   static Future<void> openFolder(String path) async {

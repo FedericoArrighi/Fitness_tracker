@@ -62,6 +62,9 @@ class _Geo {
 
 const _palette = [Color(0xFF3FA68A), Color(0xFFD9822B), Color(0xFF5B6FD6), Color(0xFFC0392B)];
 
+/// The colours of the first four series (also used for the compared workouts).
+const List<Color> chartPalette = _palette;
+
 /// Points over time, one or several series, with optional trend lines,
 /// and a tooltip on tap or hover.
 class TimeScatterChart extends StatefulWidget {

@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'app_nav.dart';
 import 'app_theme.dart';
 import 'db.dart';
 import 'backup_service.dart';
 import 'desktop_integration.dart';
+import 'global_search.dart';
 import 'screens/glance_screen.dart';
 import 'screens/me_home.dart';
 import 'screens/nutrition_home.dart';
@@ -86,6 +88,15 @@ class _AppFrame extends StatelessWidget {
               child: ValueListenableBuilder<int>(
                 valueListenable: AppNav.index,
                 builder: (context, i, _) => NavigationRail(
+                  leading: Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    // no tooltip here: this menu sits above the app's Navigator, so
+                    // there is no Overlay for a tooltip to float in
+                    child: IconButton(
+                      icon: const Icon(Icons.search),
+                      onPressed: () => AppNav.search?.call(),
+                    ),
+                  ),
                   selectedIndex: i,
                   onDestinationSelected: (n) {
                     // close what is open on top of the home screen, then switch
@@ -134,6 +145,26 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   final List<int> _keys = [0, 0, 0, 0];
   final List<int> _stamps = [AppDb.stamp, AppDb.stamp, AppDb.stamp, AppDb.stamp];
 
+  bool _searchOpen = false;
+
+  /// Ctrl+K (or Cmd+K) opens the search from anywhere in the app.
+  bool _onKey(KeyEvent e) {
+    if (e is KeyDownEvent &&
+        e.logicalKey == LogicalKeyboardKey.keyK &&
+        (HardwareKeyboard.instance.isControlPressed || HardwareKeyboard.instance.isMetaPressed)) {
+      _openSearch();
+      return true;
+    }
+    return false;
+  }
+
+  Future<void> _openSearch() async {
+    if (_searchOpen || !mounted) return;
+    _searchOpen = true;
+    await showGlobalSearch(context);
+    _searchOpen = false;
+  }
+
   /// Keeps the tabs (and what is open in them) alive when the window is
   /// resized between the bottom bar and the side menu.
   final GlobalKey _stackKey = GlobalKey();
@@ -144,6 +175,8 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     AppNav.select = _select;
+    AppNav.search = _openSearch;
+    HardwareKeyboard.instance.addHandler(_onKey);
     SyncService.dataChanged.addListener(_onSyncedData);
     _timer = Timer.periodic(const Duration(minutes: 10), (_) => _autoSync(reload: false));
     _autoSync(); // once at start
@@ -155,6 +188,8 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   void dispose() {
     _timer?.cancel();
     AppNav.select = null;
+    AppNav.search = null;
+    HardwareKeyboard.instance.removeHandler(_onKey);
     SyncService.dataChanged.removeListener(_onSyncedData);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'dart:ui' show FontFeature;
+import 'app_nav.dart';
 import 'db.dart';
 import 'nutrients.dart';
 
@@ -186,7 +188,14 @@ class _SectionTabsState extends State<SectionTabs>
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.title),
-        actions: widget.actions,
+        actions: [
+          ...widget.actions,
+          IconButton(
+            icon: const Icon(Icons.search),
+            tooltip: 'Search (Ctrl+K)',
+            onPressed: () => AppNav.search?.call(),
+          ),
+        ],
         bottom: TabBar(
           controller: _tc,
           isScrollable: widget.tabs.length > 3,
@@ -290,6 +299,37 @@ class SoftBar extends StatelessWidget {
           color: color ?? cs.primary,
           backgroundColor: cs.outlineVariant.withValues(alpha: 0.35),
         ),
+      ),
+    );
+  }
+}
+
+/// A number that counts up to its value when it appears and counts to the new
+/// value when it changes. [format] turns the running number into text.
+class CountUp extends StatelessWidget {
+  final double value;
+  final String Function(double) format;
+  final TextStyle? style;
+  final Duration duration;
+  const CountUp({
+    super.key,
+    required this.value,
+    required this.format,
+    this.style,
+    this.duration = const Duration(milliseconds: 800),
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 0, end: value),
+      duration: duration,
+      curve: Curves.easeOutCubic,
+      builder: (context, v, child) => Text(
+        format(v),
+        // digits of the same width, so the number does not jitter while counting
+        style: (style ?? DefaultTextStyle.of(context).style)
+            .copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
       ),
     );
   }

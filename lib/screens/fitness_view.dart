@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../db.dart';
 import '../fitness.dart';
+import '../form_chart.dart';
 import '../nutrients.dart';
 import '../widgets.dart';
 
@@ -296,7 +297,7 @@ class _FitnessViewState extends State<FitnessView> {
   Widget build(BuildContext context) {
     return ListView(
       padding: const EdgeInsets.all(12),
-      children: [_recoveryCard(), _zonesCard(), _loadCard()],
+      children: [_recoveryCard(), const FormChartCard(), _zonesCard(), _loadCard()],
     );
   }
 }

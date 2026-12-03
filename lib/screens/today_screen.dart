@@ -132,6 +132,9 @@ class _TodayScreenState extends State<TodayScreen> {
     _undoStack.add(_Action(label, dayKey(_date), added, removed));
     _redoStack.clear();
     _load();
+    // a changed or moved food replaces its row, which would drop the keyboard
+    // focus, and then Ctrl+Z would not reach this screen any more
+    if (mounted) _focus.requestFocus();
     if (notify) _snack(label, undo: true);
   }
 
@@ -149,6 +152,7 @@ class _TodayScreenState extends State<TodayScreen> {
     }
     _redoStack.add(a);
     _goTo(a.day);
+    if (mounted) _focus.requestFocus();
     _snack('Undid: ${a.label}.');
   }
 
@@ -166,6 +170,7 @@ class _TodayScreenState extends State<TodayScreen> {
     }
     _undoStack.add(a);
     _goTo(a.day);
+    if (mounted) _focus.requestFocus();
     _snack('Redid: ${a.label}.');
   }
 
@@ -896,6 +901,16 @@ class _TodayScreenState extends State<TodayScreen> {
               ],
             ),
             actions: [
+              IconButton(
+                icon: const Icon(Icons.today),
+                tooltip: 'Go to today',
+                onPressed: dayKey(_date) == dayKey(DateTime.now())
+                    ? null
+                    : () {
+                        _date = DateTime.now();
+                        _load();
+                      },
+              ),
               PopupMenuButton<String>(
                 tooltip: 'Day actions',
                 onSelected: (v) {
